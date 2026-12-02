@@ -49,12 +49,15 @@ apart.
 | --- | --- |
 | <kbd>Ctrl</kbd>+<kbd>O</kbd> | Open a repository |
 | <kbd>Ctrl</kbd>+<kbd>W</kbd>, <kbd>Delete</kbd> on a tab, a middle click | Close the tab |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Open again the tab closed last |
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | The next or the previous tab |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>Ctrl</kbd>+<kbd>8</kbd>, <kbd>Ctrl</kbd>+<kbd>9</kbd> | That tab, the last tab |
 
 Tabs are dragged along the bar to change their order; a strip too long for the
 bar scrolls with the wheel. The keys are read by their place on the keyboard,
-so they work on any layout.
+so they work on any layout. <kbd>Ctrl</kbd>+<kbd>K</kbd> opens the palette, which
+runs any command and finds a branch, a commit or a file, and <kbd>?</kbd> lists
+every key: see [the keyboard](/furca/guides/the-keyboard/).
 
 ## Sessions
 
@@ -149,6 +152,8 @@ The graph is one control: <kbd>Tab</kbd> reaches it once.
 | <kbd>Up</kbd>, <kbd>Down</kbd> | The commit above or below |
 | <kbd>Page Up</kbd>, <kbd>Page Down</kbd> | A screen up or down |
 | <kbd>Home</kbd>, <kbd>End</kbd> | The newest commit, the first one |
+| <kbd>Ctrl</kbd>+<kbd>0</kbd> | The commit `HEAD` is on, from anywhere |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy the commit's id; its short id and subject |
 
 A commit, a fetch or a checkout made in a terminal shows up as it happens: the
 window hears `HEAD` and the refs of the tab in front move. A tab is read again
@@ -265,6 +270,10 @@ removed line left out stays; an added line left out is not added. The lines go
 through `git apply` as a hunk does, so a file that moved on since is refused, and
 picks the file no longer has are let go when it is read again.
 
+The keyboard picks lines too: <kbd>Tab</kbd> into the change, walk its changed
+lines with the arrows, <kbd>Space</kbd> picks and <kbd>Enter</kbd> stages - see
+[picking lines without a pointer](/furca/guides/the-keyboard/#picking-lines-without-a-pointer).
+
 ### Discarding
 
 **Discard hunk**, **Discard lines**, and the button beside a row's
@@ -284,7 +293,8 @@ the file through the same filters and line endings as a checkout. See
 
 Under the lists is the commit to make: its type, scope and description, a body, and
 **Breaking** for the `!` of a Conventional Commit. <kbd>Ctrl</kbd>+<kbd>Enter</kbd>
-commits. The author, signing and hooks are your git's, as in a terminal.
+commits from anywhere in **Local changes**, and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd>
+commits and pushes the branch as **Push** does. The author, signing and hooks are your git's, as in a terminal.
 
 | | What it says |
 | --- | --- |
@@ -338,7 +348,9 @@ another.
 ## Fetching, pulling and pushing
 
 Above the history, beside **Stash**, are **Fetch**, **Pull** and **Push**, each with
-a menu of the other ways to do it. Each is a run of your own git: its credential
+a menu of the other ways to do it - from the keyboard <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>,
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>,
+the way each button does it. Each is a run of your own git: its credential
 helper and ssh-agent answer for it, as in a terminal, and furca never asks for a
 password and keeps none. **Pull** says how far the branch is behind its upstream
 (`↓2`), **Push** how far ahead (`↑1`), as of the last fetch. Where the bar is short,
@@ -387,7 +399,11 @@ cannot be answered from the window: git's words say so, with where to do it once
 A right click on a branch, a remote branch or a tag in the left column - or the
 menu key with the column's cursor on it - says what can be done to it, and so does
 a right click on a commit of the graph. Each is a run of your own git, so a
-`post-checkout` hook runs as in a terminal.
+`post-checkout` hook runs as in a terminal. The palette does the same from the
+keyboard: <kbd>Ctrl</kbd>+<kbd>B</kbd> asks which branch to check out,
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd>
+make a branch or a tag at the commit chosen, and <kbd>F2</kbd> renames the current
+branch - see [the keyboard](/furca/guides/the-keyboard/).
 
 ![The menu of a branch in the left column: Check out, New branch from it, New tag on it, Rename, Follow a remote branch, Stop following origin/feature/orbit-view, and Delete](../../../assets/window-branches.png)
 

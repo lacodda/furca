@@ -4,17 +4,20 @@ import { FilePen, History, Rocket, SquareTerminal } from 'lucide-react'
 import { cn } from 'dowel-ui'
 import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/list-row'
-import { ariaKeyShortcuts, keysOf } from '@/components/ui/shortcut'
+import { useCommands, type Command } from '@/components/ui/commands'
+import { ariaKeyShortcuts } from '@/components/ui/shortcut'
 import { Spinner } from '@/components/ui/spinner'
 import { Splitter, SplitterHandle, SplitterPane } from '@/components/ui/splitter'
 import type { Layout } from '@/lib/generated/Layout'
 import type { Tab } from '@/lib/generated/Tab'
+import { api } from '@/lib/api'
 import { positionOf, rowAt, searchGraph, showBranch, useGraph } from '@/lib/graph'
 import { labelsByCommit, nextMatch, type Label } from '@/lib/graph-labels'
+import { bound, KEYS } from '@/lib/keys'
 import { readState, useRelease } from '@/lib/release'
 import { failed, useConsole } from '@/lib/console'
 import { movedHead, progressWords, summary, useReach } from '@/lib/remote'
-import { useMaintenance, useSidebar } from '@/lib/repos'
+import { refresh, useMaintenance, useSidebar } from '@/lib/repos'
 import { counted, useWorkingCopy } from '@/lib/working'
 import { ConsolePanel } from './ConsolePanel'
 import { Details } from './Details'
@@ -23,6 +26,7 @@ import { HalfwayBar } from './Halfway'
 import { CommitMenu } from './Refs'
 import { ReachFailure } from './Reach'
 import { ReleasePanel } from './ReleasePanel'
+import { RepoCommands } from './RepoCommands'
 import { Sidebar } from './Sidebar'
 import { Toolbar } from './Toolbar'
 import { WorkingCopyView } from './WorkingCopy'
@@ -176,29 +180,61 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
     toggleConsole.current = () => onLayout({ ...layout, console_open: !layout.console_open })
   })
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const keys = keysOf(event)
-      if (keys === 'Mod+L' || keys === 'Mod+H') {
-        event.preventDefault()
-        setView(keys === 'Mod+L' ? 'changes' : 'history')
-      } else if (keys === 'Mod+R') {
-        // Taken with no panel too: left alone, it reloads the page.
-        event.preventDefault()
+  // The views and what is around them. Answered wherever the focus is, as a
+  // browser answers its own keys: none of them is a key a field types.
+  // The search belongs to the history and is declared by its field while the
+  // history is on show; from another view its key goes there first, and the
+  // field takes the focus once it shows.
+  const search: Command[] =
+    view === 'history'
+      ? []
+      : [
+          {
+            ...bound(t, 'search'),
+            run: () => {
+              setView('history')
+              requestAnimationFrame(() => {
+                const field = document.querySelector<HTMLInputElement>('input[type=search]')
+                field?.focus()
+                field?.select()
+              })
+            },
+            whileTyping: true,
+          },
+        ]
+  useCommands([
+    { ...bound(t, 'changes'), run: () => setView('changes'), whileTyping: true },
+    { ...bound(t, 'history'), run: () => setView('history'), whileTyping: true },
+    {
+      ...bound(t, 'release'),
+      // Taken with no panel too: left alone, it reloads the page.
+      run: () => {
         if (releasable) setView('release')
-      } else if (keys === 'Mod+J') {
-        event.preventDefault()
-        toggleConsole.current()
-      } else if (keys === 'Mod+F' && view !== 'history') {
-        // The search belongs to the history, and is hidden with it: its key
-        // goes there first, and the field can take the focus once it shows.
-        setView('history')
-        requestAnimationFrame(() => document.querySelector<HTMLInputElement>('input[type=search]')?.focus())
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [releasable, view])
+      },
+      whileTyping: true,
+      offered: releasable,
+    },
+    { ...bound(t, 'console'), run: () => toggleConsole.current(), whileTyping: true },
+    {
+      ...bound(t, 'refresh'),
+      // As coming back to the window does: the refs, the graph if they moved,
+      // and the working copy read whole.
+      run: () => {
+        refresh(path)
+        void api.watchWorkingCopy(path)
+      },
+      whileTyping: true,
+    },
+    {
+      ...bound(t, 'head'),
+      run: () => {
+        if (head !== null) jump(head)
+      },
+      enabled: head !== null,
+      whileTyping: true,
+    },
+    ...search,
+  ])
 
   const found = useMemo(() => (search ? new Set(search.rows) : NO_ROWS), [search])
   const consoleOpen = layout.console_open
@@ -221,7 +257,7 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
               selected={view === 'changes'}
               start={<FilePen aria-hidden />}
               end={changes !== null && changes > 0 ? changes : undefined}
-              aria-keyshortcuts={ariaKeyShortcuts('Mod+L')}
+              aria-keyshortcuts={ariaKeyShortcuts(KEYS.changes.keys)}
               onClick={() => setView('changes')}
             >
               {t('views.changes')}
@@ -229,7 +265,7 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
             <RowButton
               selected={view === 'history'}
               start={<History aria-hidden />}
-              aria-keyshortcuts={ariaKeyShortcuts('Mod+H')}
+              aria-keyshortcuts={ariaKeyShortcuts(KEYS.history.keys)}
               onClick={() => setView('history')}
             >
               {t('views.history')}
@@ -239,7 +275,7 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
                 selected={view === 'release'}
                 start={<Rocket aria-hidden />}
                 end={release.running ? <Spinner size="sm" label={t('views.releasing')} /> : undefined}
-                aria-keyshortcuts={ariaKeyShortcuts('Mod+R')}
+                aria-keyshortcuts={ariaKeyShortcuts(KEYS.release.keys)}
                 onClick={() => setView('release')}
               >
                 {t('views.release')}
@@ -262,6 +298,13 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
             selected={selected}
             onStep={step}
             history={view === 'history'}
+          />
+          <RepoCommands
+            path={path}
+            sidebar={data}
+            chosen={view === 'history' ? commit : null}
+            onJump={jump}
+            onChanges={() => setView('changes')}
           />
           <HalfwayBar path={path} inChanges={view === 'changes'} onResolve={() => setView('changes')} />
           <ReachFailure path={path} />
@@ -370,7 +413,7 @@ function StatusLine({ tab, consoleOpen, onConsole }: { tab: Tab; consoleOpen: bo
         variant="icon"
         size="xs"
         aria-pressed={consoleOpen}
-        aria-keyshortcuts={ariaKeyShortcuts('Mod+J')}
+        aria-keyshortcuts={ariaKeyShortcuts(KEYS.console.keys)}
         title={t('console.toggle')}
         className={cn('h-5 shrink-0', last !== undefined && failed(last) && 'text-bad')}
         onClick={onConsole}

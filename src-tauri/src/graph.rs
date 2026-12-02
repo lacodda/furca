@@ -59,9 +59,9 @@ pub(crate) struct Entry {
     graph: Mutex<Graph>,
     /// The first page, read when the graph was begun, until it is sent.
     first: Mutex<Vec<GraphRow>>,
-    /// The newest search's ticket: an older search that sees a newer one
-    /// stops.
-    search: AtomicU64,
+    /// The newest search's ticket, one per seeker: an older search that sees
+    /// a newer one of its own seeker stops.
+    searches: [AtomicU64; 2],
 }
 
 /// Counts graphs, so one begun again is told apart from the one before it.
@@ -121,6 +121,27 @@ pub enum Found {
     Failed { by: Finder, reason: String },
 }
 
+/// Who asks for a search: each has a search of its own, which only its own
+/// next search stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum Seeker {
+    /// The search above the history, whose matches the graph marks.
+    History,
+    /// The command palette, looking for a commit by its subject, author or
+    /// id while the history keeps its own search.
+    Palette,
+}
+
+impl Seeker {
+    fn slot(self) -> usize {
+        match self {
+            Seeker::History => 0,
+            Seeker::Palette => 1,
+        }
+    }
+}
+
 /// Who searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[serde(rename_all = "kebab-case")]
@@ -147,7 +168,7 @@ impl Entry {
             branch,
             graph: Mutex::new(graph),
             first: Mutex::new(first),
-            search: AtomicU64::new(0),
+            searches: [AtomicU64::new(0), AtomicU64::new(0)],
         }))
     }
 
@@ -383,41 +404,55 @@ pub async fn graph_position(
 }
 
 /// Searches a graph for `query` and sends what it finds to `found` as it
-/// finds it; a newer search of the same graph stops this one. Answers at once
-/// with who is searching: furca, and nooma when it is installed.
+/// finds it; a newer search of the same graph by the same `seeker` stops this
+/// one, and an empty query only stops it. Answers at once with who is
+/// searching: furca, and for the history nooma too when it is installed - the
+/// palette asks as it is typed into, and a process started per pause would
+/// outlast the words it was started for.
 #[tauri::command]
 pub async fn graph_find(
     graphs: State<'_, Graphs>,
     path: String,
     generation: u64,
+    seeker: Seeker,
     query: String,
     found: Channel<Found>,
 ) -> Result<Vec<Finder>, String> {
     let entry = graphs.current(&path, generation)?;
-    let ticket = entry.search.fetch_add(1, Ordering::SeqCst) + 1;
+    let ticket = entry.searches[seeker.slot()].fetch_add(1, Ordering::SeqCst) + 1;
     let Some(parsed) = Query::new(&query) else {
         return Ok(Vec::new());
     };
+    let mine = Mine { seeker, ticket };
 
     let mut finders = vec![Finder::Graph];
     {
         let entry = entry.clone();
         let found = found.clone();
         let path = path.clone();
-        std::thread::spawn(move || search_graph(&entry, ticket, &path, &parsed, &found));
+        std::thread::spawn(move || search_graph(&entry, mine, &path, &parsed, &found));
     }
-    if let Some(nooma) = nooma::installed() {
+    if seeker == Seeker::History
+        && let Some(nooma) = nooma::installed()
+    {
         finders.push(Finder::Nooma);
-        std::thread::spawn(move || search_nooma(&entry, ticket, nooma, &path, &query, &found));
+        std::thread::spawn(move || search_nooma(&entry, mine, nooma, &path, &query, &found));
     }
     Ok(finders)
 }
 
-fn superseded(entry: &Entry, ticket: u64) -> bool {
-    entry.search.load(Ordering::SeqCst) != ticket
+/// Which search a thread is doing: whose, and which of theirs.
+#[derive(Clone, Copy)]
+struct Mine {
+    seeker: Seeker,
+    ticket: u64,
 }
 
-fn search_graph(entry: &Entry, ticket: u64, path: &str, query: &Query, found: &Channel<Found>) {
+fn superseded(entry: &Entry, mine: Mine) -> bool {
+    entry.searches[mine.seeker.slot()].load(Ordering::SeqCst) != mine.ticket
+}
+
+fn search_graph(entry: &Entry, mine: Mine, path: &str, query: &Query, found: &Channel<Found>) {
     let by = Finder::Graph;
     let failed = |reason: String| {
         let _ = found.send(Found::Failed { by, reason });
@@ -428,7 +463,7 @@ fn search_graph(entry: &Entry, ticket: u64, path: &str, query: &Query, found: &C
     };
     let mut from = 0;
     loop {
-        if superseded(entry, ticket) {
+        if superseded(entry, mine) {
             return;
         }
         let (rows, laid_out, complete) = {
@@ -458,7 +493,7 @@ fn search_graph(entry: &Entry, ticket: u64, path: &str, query: &Query, found: &C
 
 fn search_nooma(
     entry: &Entry,
-    ticket: u64,
+    mine: Mine,
     nooma: &std::path::Path,
     path: &str,
     query: &str,
@@ -475,7 +510,7 @@ fn search_nooma(
     // nooma answers by commit; the window wants rows, and a commit low in a
     // large history has a row only once the graph is laid out that far.
     loop {
-        if superseded(entry, ticket) {
+        if superseded(entry, mine) {
             return;
         }
         let Ok(graph) = entry.graph() else {

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useCommandKeys } from '@/components/ui/commands'
 import { Kbd } from '@/components/ui/kbd'
 import {
   Menu,
@@ -48,6 +49,8 @@ export function OpenMenu({
   actions: OpenActions
 }) {
   const { t } = useTranslation()
+  // The keys the open command answers to now, as the sheet lists them.
+  const openKeys = useCommandKeys('open')[0]
   const open = new Set(state.tabs.map((tab) => tab.path))
   const recent = state.recent.filter((tab) => !open.has(tab.path)).slice(0, RECENT_SHOWN)
 
@@ -69,7 +72,7 @@ export function OpenMenu({
       <MenuPopup align="start" className="min-w-64">
         <MenuItem onClick={actions.browse}>
           {t('open.browse')}
-          <Kbd keys="Mod+O" aria-hidden className="ml-auto" />
+          {openKeys !== undefined && <Kbd keys={openKeys} aria-hidden className="ml-auto" />}
         </MenuItem>
 
         {recent.length > 0 && (

@@ -7,8 +7,10 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { FolderInput } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useCommands, type Command } from '@/components/ui/commands'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ProductMark } from '@/components/ui/product-mark'
+import { ShortcutsDialog } from '@/components/ui/shortcuts-dialog'
 import { ResizeEdges, TitleBar } from '@/components/ui/window-frame'
 import { api, failure } from '@/lib/api'
 import type { Layout } from '@/lib/generated/Layout'
@@ -16,6 +18,8 @@ import type { Line } from '@/lib/generated/Line'
 import type { Opened } from '@/lib/generated/Opened'
 import type { WindowState } from '@/lib/generated/WindowState'
 import { openGraph } from '@/lib/graph'
+import { bound, KEYS, TAB_COMMANDS } from '@/lib/keys'
+import { openPalette } from '@/lib/palette'
 import { forget, listenForMaintenance, listenForRefs, readAll, refresh, sidebars } from '@/lib/repos'
 import { listenForConsole } from '@/lib/console'
 import { listenForWorkingCopy } from '@/lib/working'
@@ -23,6 +27,7 @@ import { Home } from '@/home/Home'
 import { preloadDiff } from '@/repo/DiffPane'
 import { RepoView } from '@/repo/RepoView'
 import { OpenMenu, type OpenActions } from '@/shell/OpenMenu'
+import { Palette } from '@/shell/Palette'
 import { RepoTabs } from '@/shell/RepoTabs'
 import { SaveSession } from '@/shell/SaveSession'
 import { Splash } from '@/shell/Splash'
@@ -84,6 +89,9 @@ function Shell({ initial }: { initial: WindowState }) {
   const [notice, setNotice] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [dropping, setDropping] = useState(false)
+  // The tabs closed while the window is open, the last one last: what
+  // Ctrl+Shift+T opens again.
+  const [closed, setClosed] = useState<readonly string[]>([])
   const front = state.active === null ? undefined : state.tabs[state.active]
 
   const apply = useCallback(async (call: Promise<WindowState>) => {
@@ -148,11 +156,22 @@ function Shell({ initial }: { initial: WindowState }) {
   const close = useCallback(
     (index: number) => {
       const tab = state.tabs[index]
-      if (tab) forget(tab.path)
+      if (tab) {
+        forget(tab.path)
+        setClosed((before) => [...before.filter((path) => path !== tab.path), tab.path])
+      }
       void apply(api.closeTab(index))
     },
     [apply, state.tabs],
   )
+
+  // The last tab closed that is not open again by now.
+  const reopenable = closed.findLast((path) => !state.tabs.some((tab) => tab.path === path))
+  const reopen = () => {
+    if (reopenable === undefined) return
+    setClosed((before) => before.filter((path) => path !== reopenable))
+    void openPaths([reopenable])
+  }
 
   const activate = useCallback(
     (index: number) => {
@@ -273,32 +292,52 @@ function Shell({ initial }: { initial: WindowState }) {
     }
   }, [openPaths])
 
-  // The keys of a tabbed window, read by the key's place rather than its
-  // letter, so they work on any keyboard layout.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-      const count = state.tabs.length
-      const at = state.active
-      if (event.code === 'KeyO' && !event.shiftKey) {
-        event.preventDefault()
-        void browse()
-      } else if (event.code === 'KeyW' && !event.shiftKey && at !== null) {
-        event.preventDefault()
-        close(at)
-      } else if (event.code === 'Tab' && count > 1 && at !== null) {
-        event.preventDefault()
-        activate((at + (event.shiftKey ? count - 1 : 1)) % count)
-      } else if (/^Digit[1-9]$/.test(event.code) && count > 0) {
-        event.preventDefault()
-        const digit = Number(event.code.slice(5))
-        // Mod+9 is the last tab, as in every browser.
-        activate(digit === 9 ? count - 1 : Math.min(digit, count) - 1)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [activate, browse, close, state.active, state.tabs.length])
+  // The keys of a tabbed window, as a browser has them. dowel reads a letter
+  // by its place when the layout does not type Latin, so they work on any
+  // keyboard layout.
+  const count = state.tabs.length
+  const at = state.active
+  const tabCommands: Command[] = TAB_COMMANDS.map((id, digit) => ({
+    ...bound(t, id),
+    // Mod+9 is the last tab, as in every browser; a digit past the last tab
+    // goes to the last one.
+    run: () => activate(id === 'last-tab' ? count - 1 : Math.min(digit + 1, count) - 1),
+    enabled: count > 0,
+    whileTyping: true,
+    offered: false,
+  }))
+  useCommands([
+    { ...bound(t, 'palette'), run: () => openPalette(), whileTyping: true, offered: false },
+    { ...bound(t, 'open'), run: () => void browse(), whileTyping: true },
+    { ...bound(t, 'reopen'), run: reopen, enabled: reopenable !== undefined, whileTyping: true },
+    {
+      ...bound(t, 'close'),
+      run: () => {
+        if (at !== null) close(at)
+      },
+      enabled: at !== null,
+      whileTyping: true,
+    },
+    {
+      ...bound(t, 'next-tab'),
+      run: () => {
+        if (at !== null) activate((at + 1) % count)
+      },
+      enabled: count > 1 && at !== null,
+      whileTyping: true,
+      offered: false,
+    },
+    {
+      ...bound(t, 'previous-tab'),
+      run: () => {
+        if (at !== null) activate((at + count - 1) % count)
+      },
+      enabled: count > 1 && at !== null,
+      whileTyping: true,
+      offered: false,
+    },
+    ...tabCommands,
+  ])
 
   return (
     <div className="flex h-full flex-col">
@@ -349,6 +388,15 @@ function Shell({ initial }: { initial: WindowState }) {
           </div>
         )}
       </main>
+
+      <Palette />
+      <ShortcutsDialog
+        title={t('keys.shortcuts')}
+        closeLabel={t('keys.closeSheet')}
+        description={t('keys.sheetBody')}
+        keys={KEYS.shortcuts.keys[0]}
+        group={t(`keys.group.${KEYS.shortcuts.group}`)}
+      />
 
       <SaveSession
         open={saving}

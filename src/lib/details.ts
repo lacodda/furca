@@ -89,6 +89,12 @@ export function useDetails(path: string, id: string | null): Shown<Details> | nu
   return useLatest(id === null ? null : `${path}\n${id}`, details, () => api.details(path, id ?? ''))
 }
 
+/** The commit `id` of the repository at `path` if it has been read already -
+ * for the palette, which lists its files and must not read it again. */
+export function detailsIfRead(path: string, id: string): Details | undefined {
+  return details.get(`${path}\n${id}`)
+}
+
 /** One file's change, in what `scope` says: a commit's id, which never
  * changes, or a moment of the working copy, which is read again at the next. */
 export function useFileDiff(path: string, scope: string, file: FileChange | null): Shown<FileDiff> | null {

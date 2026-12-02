@@ -32,6 +32,7 @@ import type { Reconcile } from './generated/Reconcile'
 import type { ReleaseState } from './generated/ReleaseState'
 import type { Remotes } from './generated/Remotes'
 import type { Resolution } from './generated/Resolution'
+import type { Seeker } from './generated/Seeker'
 import type { Sidebar } from './generated/Sidebar'
 import type { Standing } from './generated/Standing'
 import type { Stash } from './generated/Stash'
@@ -72,10 +73,11 @@ export const api = {
     invoke<GraphRow[]>('graph_rows', { path, generation, from, count }),
   graphPosition: (path: string, generation: number, id: string) =>
     invoke<number | null>('graph_position', { path, generation, id }),
-  /** Starts a search; what it finds arrives on `found`, and the answer says
-   * who is searching. */
-  graphFind: (path: string, generation: number, query: string, found: Channel<Found>) =>
-    invoke<Finder[]>('graph_find', { path, generation, query, found }),
+  /** Starts a search for `seeker`, stopping its last one; what it finds
+   * arrives on `found`, and the answer says who is searching. An empty query
+   * only stops. */
+  graphFind: (path: string, generation: number, seeker: Seeker, query: string, found: Channel<Found>) =>
+    invoke<Finder[]>('graph_find', { path, generation, seeker, query, found }),
   forgetGraph: (path: string) => invoke<null>('forget_graph', { path }),
   /** The commit `id`: who made it, its whole message, the files it changed. */
   details: (path: string, id: string) => invoke<Details>('details', { path, id }),

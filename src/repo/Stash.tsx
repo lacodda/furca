@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Archive } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useCommands } from '@/components/ui/commands'
 import {
   Dialog,
   DialogActions,
@@ -18,6 +19,7 @@ import { Input } from '@/components/ui/input'
 import { api, failure } from '@/lib/api'
 import type { Stash } from '@/lib/generated/Stash'
 import type { StashAction } from '@/lib/generated/StashAction'
+import { bound } from '@/lib/keys'
 import { useSidebar } from '@/lib/repos'
 import { counted, useWorkingCopy } from '@/lib/working'
 import { ConfirmDiscard } from './ConfirmDiscard'
@@ -43,6 +45,18 @@ export function StashButton({ path, labelClass }: { path: string; labelClass?: s
   const [said, setSaid] = useState<string | null>(null)
   const total = copy.state === 'read' ? counted(copy.status, copy.counts) : null
   const nothing = total !== null && total.total === 0
+
+  useCommands([
+    {
+      ...bound(t, 'stash'),
+      run: () => {
+        setSaid(null)
+        setOpen(true)
+      },
+      enabled: !nothing,
+      whileTyping: true,
+    },
+  ])
 
   function submit(event: FormEvent) {
     event.preventDefault()

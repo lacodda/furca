@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Minus, Plus, TriangleAlert, Undo2 } from 'lucide-react'
 import { cn } from 'dowel-ui'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useCommands } from '@/components/ui/commands'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Spinner } from '@/components/ui/spinner'
 import { Splitter, SplitterHandle, SplitterPane } from '@/components/ui/splitter'
@@ -17,6 +18,7 @@ import type { Picked } from '@/lib/generated/Picked'
 import type { Layout } from '@/lib/generated/Layout'
 import type { Status } from '@/lib/generated/Status'
 import type { Warning } from '@/lib/generated/Warning'
+import { bound } from '@/lib/keys'
 import { actOn, discardOf, readAs, rowToShow, useWorkingCopy, type Area, type Chosen, type Discard } from '@/lib/working'
 import { Composer } from './Composer'
 import { ConfirmDiscard } from './ConfirmDiscard'
@@ -32,6 +34,27 @@ const openRow = new Map<string, Chosen>()
 /** Which folders of each repository were closed, kept the same way. Closed
  * rather than open: a folder a save brings in starts open. */
 const closedFolders = new Map<string, ReadonlySet<string>>()
+
+/** The rows asked for from elsewhere - the palette - counted per repository, so
+ * the same row asked twice is shown twice. */
+const askedRows = new Map<string, number>()
+const askListeners = new Set<() => void>()
+let asks = 0
+
+/** Shows the row `row` of the working copy at `path`: at once if the list is
+ * on show, and when it is next drawn if it is not. */
+export function showChange(path: string, row: Chosen): void {
+  openRow.set(path, row)
+  askedRows.set(path, ++asks)
+  for (const listener of askListeners) listener()
+}
+
+function subscribeAsks(listener: () => void): () => void {
+  askListeners.add(listener)
+  return () => {
+    askListeners.delete(listener)
+  }
+}
 
 export interface WorkingCopyProps {
   path: string
@@ -95,6 +118,17 @@ function Lists({
     shown = rowToShow(status, held.shown, held.status)
     setHeld({ status, shown })
   }
+  // A row asked for while the list is on show: the palette opened a file.
+  const ask = useSyncExternalStore(subscribeAsks, () => askedRows.get(path) ?? 0)
+  const [seenAsk, setSeenAsk] = useState(ask)
+  if (ask !== seenAsk) {
+    setSeenAsk(ask)
+    const row = rowToShow(status, openRow.get(path) ?? null)
+    if (row !== null) {
+      shown = row
+      setHeld({ status, shown })
+    }
+  }
   useEffect(() => {
     if (shown !== null) openRow.set(path, shown)
   })
@@ -124,6 +158,18 @@ function Lists({
     const what = discardOf(id, status, counts)
     if (what !== null) setAsked(what)
   }
+  // The keyboard's and the palette's way to do what the lists' own rows do.
+  useCommands([
+    {
+      ...bound(t, 'stage-all'),
+      run: () => heard(api.stageList(path, 'everything')),
+      enabled: counts.unstaged + counts.untracked > 0,
+    },
+    { ...bound(t, 'unstage-all'), run: () => heard(api.unstageAll(path)), enabled: counts.staged > 0 },
+  ])
+  // The working copy whole: where the keys that commit answer.
+  const area = useRef<HTMLDivElement>(null)
+
   const discarded = (what: Discard) => {
     setAsked(null)
     if (what.kind === 'list') heard(api.discardList(path, what.list))
@@ -150,75 +196,84 @@ function Lists({
   }
 
   return (
-    <Splitter
-      orientation="horizontal"
-      defaultSizes={layout.files}
-      onSizesChange={(sizes) => onLayout({ ...layout, files: sizes })}
-      className="h-full min-h-0"
-    >
-      <SplitterPane min={15} max={60}>
-        <div className="flex h-full min-h-0 flex-col">
-          <div className="min-h-16 flex-1">
-            <RowTree path={path} status={status} counts={counts} chosen={shown} onChoose={choose} onAct={act} onDiscard={discard} />
+    <div ref={area} className="h-full min-h-0">
+      <Splitter
+        orientation="horizontal"
+        defaultSizes={layout.files}
+        onSizesChange={(sizes) => onLayout({ ...layout, files: sizes })}
+        className="h-full min-h-0"
+      >
+        <SplitterPane min={15} max={60}>
+          <div className="flex h-full min-h-0 flex-col">
+            <div className="min-h-16 flex-1">
+              <RowTree path={path} status={status} counts={counts} chosen={shown} onChoose={choose} onAct={act} onDiscard={discard} />
+            </div>
+            {refused !== null && (
+              <p role="alert" className="max-h-24 shrink-0 overflow-y-auto border-t border-line px-2 py-1 text-2xs whitespace-pre-wrap text-bad">
+                {refused}
+              </p>
+            )}
+            <Composer
+              key={path}
+              path={path}
+              staged={counts.staged}
+              conflicted={status.conflicted.length}
+              warnings={warnings}
+              within={area}
+            />
           </div>
-          {refused !== null && (
-            <p role="alert" className="max-h-24 shrink-0 overflow-y-auto border-t border-line px-2 py-1 text-2xs whitespace-pre-wrap text-bad">
-              {refused}
-            </p>
-          )}
-          <Composer key={path} path={path} staged={counts.staged} conflicted={status.conflicted.length} warnings={warnings} />
-        </div>
-      </SplitterPane>
-      <SplitterHandle label={t('details.resizeFiles')} className={GRAB_ON_THE_LIST} />
-      <SplitterPane min={30}>
-        {clean ? (
-          <div className="flex h-full items-center justify-center p-6 text-center">
-            <EmptyState plain title={t('changes.clean')} body={t('changes.cleanBody')} />
-          </div>
-        ) : shown?.area === 'conflicted' ? (
-          <ConflictOf path={path} conflict={status.conflicted.find((each) => each.path === shown.path)} />
-        ) : file !== null && file !== undefined && shown !== null ? (
-          <DiffPane
-            path={path}
-            scope={readAs(copy, shown)}
-            file={file}
-            layout={layout.diff}
-            onLayout={(diff) => onLayout({ ...layout, diff })}
-            lines={lines}
-          />
-        ) : null}
-      </SplitterPane>
-      <AbsorbLines
-        path={path}
-        file={absorbing?.file ?? null}
-        picks={absorbing?.picks ?? null}
-        onOpenChange={(open) => {
-          if (!open) setAbsorbing(null)
-        }}
-      />
-      <ConfirmDiscard
-        open={asked !== null}
-        onOpenChange={(open) => {
-          if (!open) setAsked(null)
-        }}
-        title={
-          asked === null
-            ? ''
-            : asked.kind === 'list'
-              ? asked.list === 'untracked'
-                ? t('changes.deleteTitle', { count: asked.count })
-                : t('changes.discardTitle', { count: asked.count })
-              : asked.untracked.length > 0
-                ? t('changes.deleteTitle', { count: asked.count })
-                : t('changes.discardTitle', { count: asked.count })
-        }
-        body={t('changes.discardBody')}
-        confirm={asked !== null && (asked.kind === 'list' ? asked.list === 'untracked' : asked.untracked.length > 0) ? t('changes.delete') : t('changes.discard')}
-        onConfirm={() => {
-          if (asked !== null) discarded(asked)
-        }}
-      />
-    </Splitter>
+        </SplitterPane>
+        <SplitterHandle label={t('details.resizeFiles')} className={GRAB_ON_THE_LIST} />
+        <SplitterPane min={30}>
+          {clean ? (
+            <div className="flex h-full items-center justify-center p-6 text-center">
+              <EmptyState plain title={t('changes.clean')} body={t('changes.cleanBody')} />
+            </div>
+          ) : shown?.area === 'conflicted' ? (
+            <ConflictOf path={path} conflict={status.conflicted.find((each) => each.path === shown.path)} />
+          ) : file !== null && file !== undefined && shown !== null ? (
+            <DiffPane
+              path={path}
+              scope={readAs(copy, shown)}
+              file={file}
+              layout={layout.diff}
+              onLayout={(diff) => onLayout({ ...layout, diff })}
+              lines={lines}
+            />
+          ) : null}
+        </SplitterPane>
+        <AbsorbLines
+          path={path}
+          file={absorbing?.file ?? null}
+          picks={absorbing?.picks ?? null}
+          onOpenChange={(open) => {
+            if (!open) setAbsorbing(null)
+          }}
+        />
+        <ConfirmDiscard
+          open={asked !== null}
+          onOpenChange={(open) => {
+            if (!open) setAsked(null)
+          }}
+          title={
+            asked === null
+              ? ''
+              : asked.kind === 'list'
+                ? asked.list === 'untracked'
+                  ? t('changes.deleteTitle', { count: asked.count })
+                  : t('changes.discardTitle', { count: asked.count })
+                : asked.untracked.length > 0
+                  ? t('changes.deleteTitle', { count: asked.count })
+                  : t('changes.discardTitle', { count: asked.count })
+          }
+          body={t('changes.discardBody')}
+          confirm={asked !== null && (asked.kind === 'list' ? asked.list === 'untracked' : asked.untracked.length > 0) ? t('changes.delete') : t('changes.discard')}
+          onConfirm={() => {
+            if (asked !== null) discarded(asked)
+          }}
+        />
+      </Splitter>
+    </div>
   )
 }
 

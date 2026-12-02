@@ -9,6 +9,7 @@ import type { Search } from '@/lib/graph'
 import type { Sidebar } from '@/lib/generated/Sidebar'
 import type { Standing } from '@/lib/generated/Standing'
 import { matchNumber } from '@/lib/graph-labels'
+import { bound, KEYS } from '@/lib/keys'
 import { aheadBehind } from '@/lib/names'
 import { useStanding } from '@/lib/repos'
 import { counted, useWorkingCopy } from '@/lib/working'
@@ -112,7 +113,9 @@ export function Toolbar({ path, sidebar, branch, onBranch, query, onQuery, searc
           clearLabel={t('graph.clear')}
           placeholder={t('graph.searchPlaceholder')}
           aria-label={t('graph.search')}
-          shortcut={{ id: 'graph.search', label: t('graph.search'), keys: 'Mod+F', whileTyping: true }}
+          // Declared only while the history is on show: from another view,
+          // the repository's own command shows the history first.
+          shortcut={history ? { ...bound(t, 'search'), keys: KEYS.search.keys[0], whileTyping: true } : undefined}
           className="w-64 @max-[72rem]:w-48"
         />
         <Matches search={search} selected={selected} />

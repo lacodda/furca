@@ -184,6 +184,9 @@ export function DiffPane({
           hunkActs={shown.stale ? undefined : hunkActs}
           picks={current}
           onPicks={acting ? setPicks : undefined}
+          onMove={acting && read !== null ? (chosen) => move(pickedOf(chosen, read.hunks)) : undefined}
+          moveLabel={lines?.staged === true ? t('changes.unstageLines') : t('changes.stageLines')}
+          onDiscard={acting && read !== null && lines?.discard !== undefined ? (chosen) => discard(pickedOf(chosen, read.hunks)) : undefined}
         />
       </ErrorBoundary>
     )
@@ -281,6 +284,9 @@ function DrawnDiff({
   hunkActs,
   picks,
   onPicks,
+  onMove,
+  moveLabel,
+  onDiscard,
 }: {
   diff: FileDiff
   layout: DiffLayout
@@ -288,6 +294,9 @@ function DrawnDiff({
   hunkActs?: readonly HunkAct[]
   picks: Picks
   onPicks?: (picks: Picks) => void
+  onMove?: (picks: Picks) => void
+  moveLabel?: string
+  onDiscard?: (picks: Picks) => void
 }) {
   const { t } = useTranslation()
   const module = useCodeDiff()
@@ -300,7 +309,19 @@ function DrawnDiff({
       </div>
     )
   }
-  return <module.default diff={drawn} layout={layout} onShown={onShown} hunkActs={hunkActs} picks={picks} onPicks={onPicks} />
+  return (
+    <module.default
+      diff={drawn}
+      layout={layout}
+      onShown={onShown}
+      hunkActs={hunkActs}
+      picks={picks}
+      onPicks={onPicks}
+      onMove={onMove}
+      moveLabel={moveLabel}
+      onDiscard={onDiscard}
+    />
+  )
 }
 
 /** A change with no lines to show: what each side is, and its size. */

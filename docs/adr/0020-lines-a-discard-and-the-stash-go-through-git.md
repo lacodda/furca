@@ -22,4 +22,4 @@ v0.13 lets the window take less than a hunk, throw a change away, and put change
 
 **Positive.** What git refuses, the window refuses: a stale screen cannot put a line, discard a line, or drop an entry it no longer shows. Line endings and filters are git's, not furca's. The console shows every discard and stash as a command one could type.
 
-**Negative.** Nothing keeps a discarded change: git never stored it. The question before it is the only guard; a trash for discarded changes would be furca's own store, and is not built. Picking lines by their numbers is a pointer's way; the keyboard takes whole hunks and rows.
+**Negative.** Nothing keeps a discarded change: git never stored it. The question before it is the only guard; a trash for discarded changes would be furca's own store, and is not built. Picking lines by their numbers is a pointer's way; the keyboard took whole hunks and rows until v0.18 gave it a cursor over the changed lines (ADR 0025).

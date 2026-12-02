@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Change, diff as characters, getChunks, getOriginalDoc, MergeView, unifiedMergeView, type DiffConfig } from '@codemirror/merge'
 import { Compartment, EditorState, RangeSet, RangeSetBuilder, StateEffect, StateField, type Extension, type Text } from '@codemirror/state'
 import {
@@ -13,10 +14,13 @@ import {
   type DecorationSet,
 } from '@codemirror/view'
 import { syntaxHighlighting } from '@codemirror/language'
+import { useCommands } from '@/components/ui/commands'
 import type { FileDiff } from '@/lib/generated/FileDiff'
 import type { Hunk } from '@/lib/generated/Hunk'
 import { hunkChanges, refine } from '@/lib/changes'
-import { isChanged, NO_PICKS, setLines, type Picks, type Side } from '@/lib/picks'
+import { bound } from '@/lib/keys'
+import { changedLines, covered, cursorAt, keptOver, moved, toggled, toHunk, type Cursor, type Place } from '@/lib/line-cursor'
+import { isChanged, NO_PICKS, pickCount, setLines, type Picks, type Side } from '@/lib/picks'
 import { baseTheme, furcaHighlight, languageOf, styleNonce } from './editor'
 
 export { prepare } from './editor'
@@ -145,9 +149,11 @@ class HunkBar extends WidgetType {
       button.type = 'button'
       button.textContent = each.label
       if (each.bad === true) button.className = 'furca-bad'
-      if (level) {
-        button.tabIndex = -1
-      } else {
+      // Out of the Tab order: the keyboard takes a hunk with the cursor
+      // (`line-cursor.ts`), and a change with many hunks would otherwise be
+      // as many stops.
+      button.tabIndex = -1
+      if (!level) {
         button.addEventListener('click', () => {
           each.act(hunk)
         })
@@ -238,6 +244,37 @@ function picking(side: Side, hunks: readonly Hunk[], first: Picks): { field: Sta
   return { field, extension: [field, pickable] }
 }
 
+/** Tells an editor which lines the keyboard's cursor covers now. */
+const showCursor = StateEffect.define<Picks>()
+const CURSOR_LINE = Decoration.line({ class: 'furca-cursor' })
+
+interface Covered {
+  covered: Picks
+  lines: DecorationSet
+}
+
+function coveredLines(doc: Text, side: Side, picks: Picks): Covered {
+  const lines = new RangeSetBuilder<Decoration>()
+  for (const line of [...picks[side]].sort((a, b) => a - b)) {
+    if (line >= doc.lines) continue
+    const from = doc.line(line + 1).from
+    lines.add(from, from, CURSOR_LINE)
+  }
+  return { covered: picks, lines: lines.finish() }
+}
+
+/** What lets an editor showing `side` draw the keyboard's cursor. */
+function cursoring(side: Side, first: Picks): StateField<Covered> {
+  return StateField.define<Covered>({
+    create: (state) => coveredLines(state.doc, side, first),
+    update(value, tr) {
+      for (const effect of tr.effects) if (effect.is(showCursor)) return coveredLines(tr.state.doc, side, effect.value)
+      return value
+    },
+    provide: (f) => EditorView.decorations.from(f, (value) => value.lines),
+  })
+}
+
 /** The line of the text before that the first line of a unified view's block
  * of removed lines is. */
 function firstRemoved(view: EditorView, chunk: Element): number | null {
@@ -250,16 +287,48 @@ function firstRemoved(view: EditorView, chunk: Element): number | null {
 }
 
 /** Marks the removed lines a unified view draws in blocks of its own, which
- * no decoration reaches: picked, and those that can be. */
-function markRemoved(view: EditorView, picks: Picks, hunks: readonly Hunk[]): void {
+ * no decoration reaches: picked, under the cursor, and those that can be. */
+function markRemoved(view: EditorView, picks: Picks, cursor: Picks, hunks: readonly Hunk[]): void {
   for (const chunk of view.contentDOM.querySelectorAll('.cm-deletedChunk')) {
     const first = firstRemoved(view, chunk)
     if (first === null) continue
     chunk.querySelectorAll('.cm-deletedLine').forEach((line, at) => {
       line.classList.toggle('furca-picked', picks.before.has(first + at))
+      line.classList.toggle('furca-cursor', cursor.before.has(first + at))
       line.classList.toggle('furca-pickable', isChanged(hunks, 'before', first + at))
     })
   }
+}
+
+/** An editor drawn now: the side it shows, and the fields of its picks and
+ * of the cursor. */
+interface Drawn {
+  view: EditorView
+  side: Side
+  field: StateField<Marked>
+  cursor: StateField<Covered>
+}
+
+/** Scrolls the changed line `place` into sight in the editors drawn: in its
+ * own column, or - a removed line of one column - in the block the view draws
+ * it in, which is only drawn once the place it hangs from is near. */
+function reveal(drawn: readonly Drawn[], place: Place, hunk: Hunk | undefined): void {
+  const own = drawn.find((each) => each.side === place.side)
+  if (own !== undefined) {
+    const doc = own.view.state.doc
+    if (place.line < doc.lines) {
+      own.view.dispatch({ effects: EditorView.scrollIntoView(doc.line(place.line + 1).from, { y: 'nearest', yMargin: 24 }) })
+    }
+    return
+  }
+  const view = drawn[0]?.view
+  if (view === undefined || hunk === undefined) return
+  const doc = view.state.doc
+  const at = Math.min(hunk.after.start + 1, doc.lines)
+  view.dispatch({ effects: EditorView.scrollIntoView(doc.line(at).from, { y: 'nearest', yMargin: 48 }) })
+  requestAnimationFrame(() => {
+    view.contentDOM.querySelector('.cm-deletedLine.furca-cursor')?.scrollIntoView({ block: 'nearest' })
+  })
 }
 
 /** The changed line at the height `y` on the screen in an editor showing
@@ -287,10 +356,14 @@ function lineAtHeight(view: EditorView, side: Side, y: number, hunks: readonly H
 
 /** What every editor of a diff carries: read-only text with line numbers,
  * a `\r` kept as a mark rather than a line break, and the line's colours. */
-function common(language: Compartment, support: Extension): Extension {
+// Where lines are picked, the text takes no caret either: the keys there are
+// the cursor's over the changed lines, and an editable text is a field the
+// keyboard's commands keep out of.
+function common(language: Compartment, support: Extension, picked: boolean): Extension {
   return [
     styleNonce,
     EditorState.readOnly.of(true),
+    picked ? EditorView.editable.of(false) : [],
     EditorState.lineSeparator.of('\n'),
     lineNumbers(),
     highlightSpecialChars(),
@@ -318,12 +391,30 @@ export interface CodeDiffProps {
   hunkActs?: readonly HunkAct[]
   /** The lines picked. */
   picks?: Picks
-  /** Picks lines and lets them go, by their numbers; with none, no line can be
-   * picked. */
+  /** Picks lines and lets them go, by their numbers or from the keyboard; with
+   * none, no line can be picked. */
   onPicks?: (picks: Picks) => void
+  /** Moves lines across - stages them, or takes them out of the index: Enter,
+   * on the picked lines or else the ones under the cursor. */
+  onMove?: (picks: Picks) => void
+  /** What moving the lines is called: staging, or unstaging. */
+  moveLabel?: string
+  /** Discards lines, once the window has asked: Delete, on the same lines. */
+  onDiscard?: (picks: Picks) => void
 }
 
-export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_PICKS, onPicks }: CodeDiffProps) {
+export default function CodeDiff({
+  diff,
+  layout,
+  onShown,
+  hunkActs,
+  picks = NO_PICKS,
+  onPicks,
+  onMove,
+  moveLabel,
+  onDiscard,
+}: CodeDiffProps) {
+  const { t } = useTranslation()
   const host = useRef<HTMLDivElement>(null)
   // Where the reader was: a file of the working copy is drawn again each time
   // it is saved, and that must not throw them back to its top.
@@ -341,8 +432,59 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
   })
   const actLabels = hunkActs?.map((each) => `${each.label}${each.bad === true ? '!' : ''}`).join('\n')
   const pickable = onPicks !== undefined
-  // The editors drawn now, with the side each shows and its picks.
-  const drawn = useRef<{ view: EditorView; side: Side; field: StateField<Marked> }[]>([])
+  // The editors drawn now, with the side each shows, its picks and the cursor.
+  const drawn = useRef<Drawn[]>([])
+
+  // The keyboard's cursor over the changed lines (`line-cursor.ts`): gone with
+  // another file, and kept in its place in the walk when the same file is read
+  // again - after its lines were staged, the next line is under it.
+  const { places, hunkOf } = useMemo(() => changedLines(diff.hunks), [diff.hunks])
+  const [held, setHeld] = useState<{ path: string; hunks: readonly Hunk[]; cursor: Cursor | null }>({
+    path: diff.file.path,
+    hunks: diff.hunks,
+    cursor: null,
+  })
+  let cursor = held.cursor
+  if (held.path !== diff.file.path) {
+    cursor = null
+    setHeld({ path: diff.file.path, hunks: diff.hunks, cursor })
+  } else if (held.hunks !== diff.hunks) {
+    cursor = keptOver(held.cursor, places.length)
+    setHeld({ path: diff.file.path, hunks: diff.hunks, cursor })
+  }
+  const moveCursor = (next: Cursor | null) => setHeld({ path: diff.file.path, hunks: diff.hunks, cursor: next })
+  const range = useMemo(() => covered(cursor, places), [cursor, places])
+  const rangeRef = useRef(range)
+  // What Enter and Delete act on: the lines picked, or else those under the
+  // cursor - one line staged with one key.
+  const target = pickCount(picks) > 0 ? picks : range
+
+  useCommands(
+    pickable
+      ? [
+          { ...bound(t, 'line-down'), run: () => moveCursor(moved(cursor, places.length, 1, false)), within: host },
+          { ...bound(t, 'line-up'), run: () => moveCursor(moved(cursor, places.length, -1, false)), within: host },
+          { ...bound(t, 'extend-down'), run: () => moveCursor(moved(cursor, places.length, 1, true)), within: host },
+          { ...bound(t, 'extend-up'), run: () => moveCursor(moved(cursor, places.length, -1, true)), within: host },
+          { ...bound(t, 'hunk-down'), run: () => moveCursor(toHunk(cursor, hunkOf, 1)), within: host },
+          { ...bound(t, 'hunk-up'), run: () => moveCursor(toHunk(cursor, hunkOf, -1)), within: host },
+          { ...bound(t, 'pick'), run: () => onPicks?.(toggled(picks, range)), enabled: cursor !== null, within: host },
+          {
+            ...bound(t, 'move-lines', moveLabel),
+            run: () => onMove?.(target),
+            enabled: onMove !== undefined && pickCount(target) > 0,
+            within: host,
+          },
+          {
+            ...bound(t, 'discard-lines'),
+            run: () => onDiscard?.(target),
+            enabled: onDiscard !== undefined && pickCount(target) > 0,
+            within: host,
+          },
+          { ...bound(t, 'let-go'), run: () => onPicks?.(NO_PICKS), enabled: pickCount(picks) > 0, within: host },
+        ]
+      : [],
+  )
 
   useEffect(() => {
     const parent = host.current
@@ -378,7 +520,11 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
     const levels: Extension = barred ? hunkBars(before, diff.hunks, 'before', acts, true) : []
     const marksBefore = picking('before', diff.hunks, picksRef.current)
     const marksAfter = picking('after', diff.hunks, picksRef.current)
-    const withPicks = (marks: { extension: Extension }): Extension => (pickable && both ? marks.extension : [])
+    const cursorBefore = cursoring('before', rangeRef.current)
+    const cursorAfter = cursoring('after', rangeRef.current)
+    const picked = pickable && both
+    const withPicks = (marks: { extension: Extension }, cursorField: StateField<Covered>): Extension =>
+      picked ? [marks.extension, cursorField] : []
 
     // One editor scrolls itself, and keeps its place by what is at the top of
     // the screen: lines fold and unfold, so a height means little. Two kept
@@ -389,12 +535,15 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
     const views: EditorView[] = []
     let destroy: () => void
     let keep: () => StateEffect<unknown> | number
-    let editors: { view: EditorView; side: Side; field: StateField<Marked> }[] = []
+    let editors: Drawn[] = []
     if (!both) {
       // A file added or deleted whole: one column of it, every line marked.
       const view = new EditorView({
         doc: diff.after === null ? before : after,
-        extensions: [common(language, loaded), EditorView.editorAttributes.of({ class: diff.after === null ? 'furca-removed' : 'furca-added' })],
+        extensions: [
+          common(language, loaded, false),
+          EditorView.editorAttributes.of({ class: diff.after === null ? 'furca-removed' : 'furca-added' }),
+        ],
         parent,
         scrollTo,
       })
@@ -403,8 +552,8 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
       keep = () => view.scrollSnapshot()
     } else if (layout === 'split') {
       const view = new MergeView({
-        a: { doc: before, extensions: [common(language, loaded), levels, withPicks(marksBefore)] },
-        b: { doc: after, extensions: [common(language, loaded), bars, withPicks(marksAfter)] },
+        a: { doc: before, extensions: [common(language, loaded, picked), levels, withPicks(marksBefore, cursorBefore)] },
+        b: { doc: after, extensions: [common(language, loaded, picked), bars, withPicks(marksAfter, cursorAfter)] },
         parent,
         highlightChanges: true,
         gutter: true,
@@ -413,8 +562,8 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
       })
       views.push(view.a, view.b)
       editors = [
-        { view: view.a, side: 'before', field: marksBefore.field },
-        { view: view.b, side: 'after', field: marksAfter.field },
+        { view: view.a, side: 'before', field: marksBefore.field, cursor: cursorBefore },
+        { view: view.b, side: 'after', field: marksAfter.field, cursor: cursorAfter },
       ]
       destroy = () => view.destroy()
       keep = () => view.dom.scrollTop
@@ -424,15 +573,15 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
       // of a decoration: they are marked after each update instead.
       const removed: Extension = pickable
         ? EditorView.updateListener.of((update) => {
-            markRemoved(update.view, update.state.field(marksAfter.field).picks, diff.hunks)
+            markRemoved(update.view, update.state.field(marksAfter.field).picks, update.state.field(cursorAfter).covered, diff.hunks)
           })
         : []
       const view = new EditorView({
         doc: after,
         extensions: [
-          common(language, loaded),
+          common(language, loaded, picked),
           bars,
-          withPicks(marksAfter),
+          withPicks(marksAfter, cursorAfter),
           removed,
           unifiedMergeView({
             original: before,
@@ -448,8 +597,8 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
         scrollTo,
       })
       views.push(view)
-      editors = [{ view, side: 'after', field: marksAfter.field }]
-      if (pickable) markRemoved(view, picksRef.current, diff.hunks)
+      editors = [{ view, side: 'after', field: marksAfter.field, cursor: cursorAfter }]
+      if (pickable) markRemoved(view, picksRef.current, rangeRef.current, diff.hunks)
       destroy = () => view.destroy()
       keep = () => view.scrollSnapshot()
     }
@@ -498,6 +647,20 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
     }
   }, [picks])
 
+  // The cursor's lines reach the editors drawn the same way, and the line it
+  // moved to is scrolled into sight.
+  useEffect(() => {
+    rangeRef.current = range
+    for (const { view, cursor: field } of drawn.current) {
+      if (view.state.field(field, false)?.covered !== range) view.dispatch({ effects: showCursor.of(range) })
+    }
+  }, [range])
+  useEffect(() => {
+    if (cursor === null) return
+    const at = places[cursor.at]
+    if (at !== undefined) reveal(drawn.current, at, diff.hunks[hunkOf[cursor.at] ?? -1])
+  }, [cursor, places, hunkOf, diff.hunks])
+
   // A line is picked by pressing its number - or, in one column, a removed
   // line itself, which has no number of its own - and a drag over more numbers
   // picks those too; Shift picks the lines from the last one pressed. A
@@ -506,6 +669,7 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
     const parent = host.current
     if (!parent || !pickable) return
     let anchor: { side: Side; line: number } | null = null
+    const { places: walk } = changedLines(diff.hunks)
     let stopDrag = () => {
       /* nothing is being dragged yet */
     }
@@ -521,6 +685,10 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
       const hit = lineAtHeight(editor.view, editor.side, event.clientY, diff.hunks)
       if (hit === null) return
       event.preventDefault()
+      // The keyboard carries on from the line pressed. Focused first: the
+      // focus would put the cursor on the first line otherwise.
+      parent.focus({ preventScroll: true })
+      setHeld({ path: diff.file.path, hunks: diff.hunks, cursor: cursorAt(walk, hit) })
       const base = picksRef.current
       const extend = event.shiftKey && anchor !== null && anchor.side === hit.side
       const from = extend && anchor !== null ? anchor.line : hit.line
@@ -550,6 +718,21 @@ export default function CodeDiff({ diff, layout, onShown, hunkActs, picks = NO_P
     }
   }, [diff, layout, pickable])
 
-  return <div ref={host} className="furca-diff h-full min-h-0 overflow-hidden" />
+  return (
+    <div
+      ref={host}
+      tabIndex={pickable ? 0 : undefined}
+      role={pickable ? 'group' : undefined}
+      aria-label={pickable ? t('changes.linesKeys') : undefined}
+      // Coming in from the keyboard puts the cursor on the first changed line,
+      // so the first key does something. A press of the pointer does not: it
+      // lands where it pressed, or nowhere, and must not scroll away.
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget || !event.currentTarget.matches(':focus-visible')) return
+        if (pickable && cursor === null && places.length > 0) moveCursor({ at: 0, anchor: 0 })
+      }}
+      className="furca-diff h-full min-h-0 overflow-hidden"
+    />
+  )
 }
 

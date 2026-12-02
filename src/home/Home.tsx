@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { FolderGit2, Layers } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
+import { useCommandKeys } from '@/components/ui/commands'
 import { Kbd } from '@/components/ui/kbd'
 import { RowButton } from '@/components/ui/list-row'
 import { ProductMark } from '@/components/ui/product-mark'
@@ -24,6 +25,8 @@ export function Home({
   actions: OpenActions
 }) {
   const { t } = useTranslation()
+  // The keys the open command answers to now, as the sheet lists them.
+  const openKeys = useCommandKeys('open')[0]
   const sessions = state.sessions.length > 0 || line?.state === 'kept'
 
   return (
@@ -37,7 +40,7 @@ export function Home({
             <div>
               <Button variant="primary" onClick={actions.browse}>
                 {t('open.browse')}
-                <Kbd keys="Mod+O" aria-hidden />
+                {openKeys !== undefined && <Kbd keys={openKeys} aria-hidden />}
               </Button>
             </div>
           }

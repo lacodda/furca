@@ -56,3 +56,15 @@ body {
   height: 100%;
   overflow: auto;
 }
+
+/* The keyboard's cursor over the changed lines of a change that can be picked
+   from (CodeDiff), drawn while the change has the focus: an outline, so the
+   tint of a picked line and its bar still show through it. The ring of the
+   focused change sits inside its edge, where the box does not clip it. */
+.furca-diff:focus-visible {
+  outline-offset: -2px;
+}
+.furca-diff:focus-within .furca-cursor {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}

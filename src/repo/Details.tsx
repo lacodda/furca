@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from 'dowel-ui'
 import { Alert } from '@/components/ui/alert'
@@ -33,6 +33,28 @@ export interface DetailsProps {
 /** Which file of each commit was open, kept while the window is: going back
  * to a commit finds the file it was left on. */
 const openFile = new Map<string, string>()
+
+/** How a commit of a repository is named in `openFile`. */
+const keyOf = (path: string, commit: string) => `${path}\n${commit}`
+
+/** The files asked for from elsewhere - the palette - counted, so the same
+ * file asked twice is shown twice. */
+let asks = 0
+const askListeners = new Set<() => void>()
+
+/** Shows the file `file` of the commit `commit` of the repository at `path`. */
+export function showCommitFile(path: string, commit: string, file: string): void {
+  openFile.set(keyOf(path, commit), file)
+  asks += 1
+  for (const listener of askListeners) listener()
+}
+
+function subscribeAsks(listener: () => void): () => void {
+  askListeners.add(listener)
+  return () => {
+    askListeners.delete(listener)
+  }
+}
 
 /**
  * The commit chosen in the graph, as Fork shows it under the graph: who made
@@ -93,12 +115,20 @@ function Opened({
   const { t } = useTranslation()
   const files = details.changes.files
   const [chosen, setChosen] = useState<string | undefined>(
-    () => openFile.get(`${path}\n${details.commit.id}`) ?? files[0]?.path,
+    () => openFile.get(keyOf(path, details.commit.id)) ?? files[0]?.path,
   )
+  // A file asked for while the commit is on show: the palette opened it.
+  const ask = useSyncExternalStore(subscribeAsks, () => asks)
+  const [seenAsk, setSeenAsk] = useState(ask)
+  if (ask !== seenAsk) {
+    setSeenAsk(ask)
+    const wanted = openFile.get(keyOf(path, details.commit.id))
+    if (wanted !== undefined && wanted !== chosen) setChosen(wanted)
+  }
   const file = files.find((candidate) => candidate.path === chosen) ?? files[0] ?? null
   const stash = useStashEntry(path, details.commit.id)
   const choose = (next: string) => {
-    openFile.set(`${path}\n${details.commit.id}`, next)
+    openFile.set(keyOf(path, details.commit.id), next)
     setChosen(next)
   }
 

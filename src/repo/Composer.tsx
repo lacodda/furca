@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Sparkles, TriangleAlert } from 'lucide-react'
 import { cn } from 'dowel-ui'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useCommands } from '@/components/ui/commands'
 import { Input } from '@/components/ui/input'
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { keysOf } from '@/components/ui/shortcut'
+import { ariaKeyShortcuts } from '@/components/ui/shortcut'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { api, failure } from '@/lib/api'
@@ -14,6 +15,8 @@ import { afterCommit, canDraft, compose, EMPTY, fromParts, grouped, shortId, why
 import type { Finding } from '@/lib/generated/Finding'
 import type { MessageCheck } from '@/lib/generated/MessageCheck'
 import type { Warning } from '@/lib/generated/Warning'
+import { bound, KEYS } from '@/lib/keys'
+import { pushTo } from '@/lib/remote'
 import { useHalfway } from '@/lib/repos'
 
 /** How long typing pauses before the message is read and the hook asked. */
@@ -47,6 +50,9 @@ export interface ComposerProps {
   conflicted: number
   /** What the doctor says of what is staged. */
   warnings: readonly Warning[]
+  /** Where the focus has to be for its keys to commit: the working copy, where
+   * what goes into the commit is chosen. */
+  within?: RefObject<HTMLElement | null>
 }
 
 /**
@@ -55,7 +61,7 @@ export interface ComposerProps {
  * core reads it as the release engine will, and the repository's `commit-msg`
  * hook, the one `git commit` runs, says what it has to say as you type.
  */
-export function Composer({ path, staged, conflicted, warnings }: ComposerProps) {
+export function Composer({ path, staged, conflicted, warnings, within }: ComposerProps) {
   const { t } = useTranslation()
   const held = kept.get(path)
   const [draft, setDraft] = useState<Draft>(held?.draft ?? EMPTY)
@@ -187,7 +193,9 @@ export function Composer({ path, staged, conflicted, warnings }: ComposerProps) 
 
   const notYet = whyNot(draft, staged, conflicted, amend, busy)
 
-  const commit = () => {
+  /** Makes the commit - and, with `push`, pushes the branch it went on as
+   * the Push button does, once it is made. */
+  const commit = (push = false) => {
     if (notYet !== null) return
     setBusy(true)
     setFailed(null)
@@ -204,6 +212,7 @@ export function Composer({ path, staged, conflicted, warnings }: ComposerProps) 
           setAmend(false)
           setPushed(false)
           setCheck(null)
+          if (push) void pushTo(path, { to: 'default' })
         },
         (cause: unknown) => {
           setFailed(failure(cause))
@@ -232,12 +241,12 @@ export function Composer({ path, staged, conflicted, warnings }: ComposerProps) 
       })
   }
 
-  const keys = (event: KeyboardEvent) => {
-    if (keysOf(event.nativeEvent) === 'Mod+Enter') {
-      event.preventDefault()
-      commit()
-    }
-  }
+  // From anywhere in the working copy, as from the form: what to commit is
+  // chosen in its lists, and the form need not have the focus.
+  useCommands([
+    { ...bound(t, 'commit'), run: () => commit(), enabled: notYet === null, whileTyping: true, within, offered: true },
+    { ...bound(t, 'commit-push'), run: () => commit(true), enabled: notYet === null, whileTyping: true, within, offered: true },
+  ])
 
   const said = empty ? null : check
   const groups = grouped(warnings)
@@ -250,7 +259,6 @@ export function Composer({ path, staged, conflicted, warnings }: ComposerProps) 
   return (
     <form
       aria-label={t('composer.label')}
-      onKeyDown={keys}
       onSubmit={(event) => {
         event.preventDefault()
         commit()
@@ -349,6 +357,7 @@ export function Composer({ path, staged, conflicted, warnings }: ComposerProps) 
           variant="primary"
           size="sm"
           className="ml-auto shrink-0"
+          aria-keyshortcuts={ariaKeyShortcuts(KEYS.commit.keys)}
           disabled={notYet !== null}
           disabledReason={notYet === null ? undefined : t(`composer.not.${notYet}`)}
         >

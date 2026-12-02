@@ -46,6 +46,7 @@ macro_rules! for_each_root {
             furca_desktop_lib::graph::Grown,
             furca_desktop_lib::graph::GraphRow,
             furca_desktop_lib::graph::Found,
+            furca_desktop_lib::graph::Seeker,
             furca_core::Details,
             furca_core::FileDiff,
             furca_desktop_lib::working::WorkingCopy,

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, RefreshCw, X } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useCommands } from '@/components/ui/commands'
 import {
   Dialog,
   DialogActions,
@@ -20,6 +21,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { api, failure } from '@/lib/api'
 import type { Remote } from '@/lib/generated/Remote'
 import type { Sidebar } from '@/lib/generated/Sidebar'
+import { bound } from '@/lib/keys'
 import { aheadBehind } from '@/lib/names'
 import { dismiss, fetchFrom, pullInto, pushTo, removeRemote, useReach, type Doing } from '@/lib/remote'
 import { useStanding } from '@/lib/repos'
@@ -50,6 +52,18 @@ export function ReachButtons({ path, sidebar, labelClass }: { path: string; side
   const none = remotes.length === 0
 
   const going = (doing: Doing) => (reach.run?.doing === doing ? <Spinner size="sm" label={t(`reach.doing.${doing}`)} /> : null)
+
+  // The buttons' own clicks, from anywhere in the window - as Fork has them.
+  useCommands([
+    { ...bound(t, 'fetch'), run: () => void fetchFrom(path, { to: 'all' }), enabled: !busy && !none, whileTyping: true },
+    { ...bound(t, 'pull'), run: () => void pullInto(path, 'as-configured'), enabled: !busy && upstream !== null, whileTyping: true },
+    {
+      ...bound(t, 'push'),
+      run: () => void pushTo(path, { to: 'default' }),
+      enabled: !busy && branch !== null && !none,
+      whileTyping: true,
+    },
+  ])
 
   return (
     <div className="flex shrink-0 items-center gap-1">

@@ -3,12 +3,14 @@ import { useTranslation } from 'react-i18next'
 import { Archive, Tag as TagIcon } from 'lucide-react'
 import { cn } from 'dowel-ui'
 import { Alert } from '@/components/ui/alert'
+import { useCommands } from '@/components/ui/commands'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Spinner } from '@/components/ui/spinner'
 import { windowFor } from '@/components/ui/virtual-list'
 import type { GraphRow } from '@/lib/generated/GraphRow'
 import { rowAt, wantRows, type GraphView as Held } from '@/lib/graph'
 import { markedPieces, type Label } from '@/lib/graph-labels'
+import { bound } from '@/lib/keys'
 import { short } from '@/lib/names'
 import { columnWidth, draw, GEOMETRY } from './draw'
 import { usePalette } from './palette'
@@ -124,6 +126,24 @@ export function GraphView({ path, graph, labels, head, selected, onSelect, query
     () => new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }),
     [i18n.language],
   )
+
+  // The chosen commit to the clipboard, as Fork copies it from its list: the
+  // whole id, or the short one with the subject - the line a commit is
+  // pointed at by in a message.
+  const copy = (what: (row: GraphRow) => string) => {
+    const row = selected === null ? undefined : rowAt(path, selected)
+    if (row !== undefined) void navigator.clipboard.writeText(what(row))
+  }
+  useCommands([
+    { ...bound(t, 'copy-id'), run: () => copy((row) => row.commit.id), enabled: selected !== null, within: viewport, offered: true },
+    {
+      ...bound(t, 'copy-commit'),
+      run: () => copy((row) => `${short(row.commit.id)} ${row.commit.subject}`),
+      enabled: selected !== null,
+      within: viewport,
+      offered: true,
+    },
+  ])
 
   if (graph.failed !== null && graph.state === null) {
     return (

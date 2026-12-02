@@ -274,11 +274,81 @@ export async function searchGraph(path: string, query: string, first?: (rows: nu
     publish()
   }
   try {
-    for (const finder of await api.graphFind(path, state.generation, query, channel)) searching.add(finder)
+    for (const finder of await api.graphFind(path, state.generation, 'history', query, channel)) searching.add(finder)
   } catch (cause) {
     failed.push(failure(cause))
   }
   publish()
+}
+
+/**
+ * Looks through the graph of `path` for the commits `query` names - by their
+ * subject, their author, the start of their id - for the palette: a search of
+ * its own, so the one above the history keeps what it has found. Hands over
+ * the first `most` it finds as they come, the newest first, and says when
+ * there are no more to come. Returns what stops it.
+ */
+export function findCommits(
+  path: string,
+  query: string,
+  most: number,
+  found: (rows: GraphRow[], done: boolean) => void,
+): () => void {
+  const state = held.get(path)?.view.state
+  if (!state || query.trim() === '') {
+    found([], true)
+    return () => {
+      /* nothing was started */
+    }
+  }
+  let stopped = false
+  const rows = new Set<number>()
+  let read: GraphRow[] = []
+  let searching = true
+
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    // An empty search is the palette's next one, and stops this.
+    void api.graphFind(path, state.generation, 'palette', '', new Channel<Found>()).catch(() => undefined)
+  }
+  // Rows are read as they are found, and a read that comes back after a
+  // later one is not told.
+  let asked = 0
+  const tell = async () => {
+    const ask = ++asked
+    const first = [...rows].sort((a, b) => a - b).slice(0, most)
+    const answers = await Promise.all(
+      first.map(async (row) => rowAt(path, row) ?? (await api.graphRows(path, state.generation, row, 1).catch(() => []))[0]),
+    )
+    if (stopped || ask !== asked) return
+    read = answers.filter((answer): answer is GraphRow => answer !== undefined)
+    const enough = rows.size >= most
+    found(read, enough || !searching)
+    if (enough) stop()
+  }
+
+  const channel = new Channel<Found>()
+  channel.onmessage = (message) => {
+    if (stopped) return
+    if (message.kind === 'rows') for (const row of message.rows) rows.add(row)
+    else searching = false
+    void tell()
+  }
+  api.graphFind(path, state.generation, 'palette', query, channel).then(
+    (finders) => {
+      // A query the search cannot read finds nothing, and nobody searches.
+      if (finders.length > 0 || stopped) return
+      searching = false
+      found(read, true)
+    },
+    () => {
+      if (stopped) return
+      searching = false
+      found(read, true)
+    },
+  )
+  return stop
 }
 
 const subscribe = (listener: () => void) => {
