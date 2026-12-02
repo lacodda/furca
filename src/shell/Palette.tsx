@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/command-palette'
 import { groupCommands, matchCommands, useCommandList } from '@/components/ui/commands'
 import { Kbd } from '@/components/ui/kbd'
+import { GROUPS } from '@/lib/keys'
 import { closePalette, matching, usePalette, usePaletteSources, type Entry, type Prompt, type Source } from '@/lib/palette'
 
 /** How long typing pauses before a search of the history starts. */
@@ -88,7 +89,12 @@ function Contents({ prompt }: { prompt: Prompt | null }) {
     groups.push({ id: prompt.id, label: '', rows: matching(typed, prompt.entries) })
   } else {
     const runnable = commands.filter((command) => command.run !== undefined)
-    for (const { group, commands: listed } of groupCommands(matchCommands(typed, runnable))) {
+    // Unasked, the headings come in the table's order; asked, the best match
+    // leads.
+    const order = new Map<string | undefined, number>(GROUPS.map((group, index) => [t(`keys.group.${group}`), index] as const))
+    const grouped = groupCommands(matchCommands(typed, runnable))
+    if (typed === '') grouped.sort((a, b) => (order.get(a.group) ?? GROUPS.length) - (order.get(b.group) ?? GROUPS.length))
+    for (const { group, commands: listed } of grouped) {
       groups.push({
         id: `commands:${group ?? ''}`,
         label: group ?? t('palette.actions'),
@@ -129,6 +135,8 @@ function Contents({ prompt }: { prompt: Prompt | null }) {
       // The matching is the palette's own (`matching`, `matchCommands`), and a
       // search of the history answers rows its labels do not show.
       filter={null}
+      // The first row is the one Enter runs, as soon as anything is typed.
+      autoHighlight
       open
       onOpenChange={(next) => {
         if (!next) closePalette()

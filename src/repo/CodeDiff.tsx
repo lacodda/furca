@@ -452,7 +452,13 @@ export default function CodeDiff({
     cursor = keptOver(held.cursor, places.length)
     setHeld({ path: diff.file.path, hunks: diff.hunks, cursor })
   }
-  const moveCursor = (next: Cursor | null) => setHeld({ path: diff.file.path, hunks: diff.hunks, cursor: next })
+  // Scrolled to only when a key moved it: a file read again because it was
+  // saved keeps the cursor, and must not pull the reader back to it.
+  const revealing = useRef(false)
+  const moveCursor = (next: Cursor | null) => {
+    revealing.current = true
+    setHeld({ path: diff.file.path, hunks: diff.hunks, cursor: next })
+  }
   const range = useMemo(() => covered(cursor, places), [cursor, places])
   const rangeRef = useRef(range)
   // What Enter and Delete act on: the lines picked, or else those under the
@@ -656,7 +662,8 @@ export default function CodeDiff({
     }
   }, [range])
   useEffect(() => {
-    if (cursor === null) return
+    if (cursor === null || !revealing.current) return
+    revealing.current = false
     const at = places[cursor.at]
     if (at !== undefined) reveal(drawn.current, at, diff.hunks[hunkOf[cursor.at] ?? -1])
   }, [cursor, places, hunkOf, diff.hunks])

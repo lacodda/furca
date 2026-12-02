@@ -35,7 +35,10 @@ interface Row {
   place: Place
 }
 
-const row = (group: Group, keys: readonly string[] = [], place: Place = 'window'): Row => ({ group, keys, place })
+// The keys stay the literal list they are written as, so a row with one key
+// hands that key on as a string, not as a list that might be empty.
+const row = <const K extends readonly string[] = readonly []>(group: Group, keys?: K, place: Place = 'window') =>
+  ({ group, keys: keys ?? ([] as unknown as K), place }) satisfies Row
 
 export const KEYS = {
   palette: row('window', ['Mod+K', 'Mod+P']),

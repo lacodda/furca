@@ -185,7 +185,7 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
   // The search belongs to the history and is declared by its field while the
   // history is on show; from another view its key goes there first, and the
   // field takes the focus once it shows.
-  const search: Command[] =
+  const searching: Command[] =
     view === 'history'
       ? []
       : [
@@ -233,7 +233,7 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
       enabled: head !== null,
       whileTyping: true,
     },
-    ...search,
+    ...searching,
   ])
 
   const found = useMemo(() => (search ? new Set(search.rows) : NO_ROWS), [search])

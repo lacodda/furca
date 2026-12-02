@@ -121,7 +121,12 @@ export function DiffPane({
     setPickedIn(file.path)
   }
   const [asked, setAsked] = useState<{ picks: Picked[]; lines: number } | null>(null)
-  const acting = lines !== undefined && read !== null && shown?.stale !== true && read.before !== null && read.after !== null
+  // Lines can be picked in a change with both sides; they are acted on only
+  // once the change on the screen is the latest read. Picking stays on while
+  // the file is read again - after its lines moved, say - so the change keeps
+  // the focus and its keys, and is not drawn again twice.
+  const pickable = lines !== undefined && read !== null && read.before !== null && read.after !== null
+  const acting = pickable && shown?.stale !== true
   const picked = pickCount(current)
 
   const move = (chosen: Picked[]) => {
@@ -183,7 +188,7 @@ export function DiffPane({
           onShown={shown.stale ? undefined : markShown}
           hunkActs={shown.stale ? undefined : hunkActs}
           picks={current}
-          onPicks={acting ? setPicks : undefined}
+          onPicks={pickable ? setPicks : undefined}
           onMove={acting && read !== null ? (chosen) => move(pickedOf(chosen, read.hunks)) : undefined}
           moveLabel={lines?.staged === true ? t('changes.unstageLines') : t('changes.stageLines')}
           onDiscard={acting && read !== null && lines?.discard !== undefined ? (chosen) => discard(pickedOf(chosen, read.hunks)) : undefined}

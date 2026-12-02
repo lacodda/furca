@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { normalizeKeys, parseKeys, strokeParts } from '@/components/ui/shortcut'
 import en from '@/i18n/locales/en.json'
-import { GROUPS, KEYS, type CommandId } from './keys'
+import { GROUPS, KEYS, type CommandId, type Group, type Place } from './keys'
 
-const rows = Object.entries(KEYS) as [CommandId, (typeof KEYS)[CommandId]][]
+const rows = Object.entries(KEYS) as [CommandId, { group: Group; keys: readonly string[]; place: Place }][]
 
 /** A key as the docs write it: off a Mac, where `Mod` is Ctrl. */
 const DOC_NAMES: Record<string, string> = {
