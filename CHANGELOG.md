@@ -8,6 +8,14 @@ last release, which follow [Conventional Commits](https://www.conventionalcommit
 $ git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
 ```
 
+## [0.18.0] - 2026-12-02
+
+### Bug Fixes
+- Keep the change focused while it is read again
+
+### Features
+- Command palette, Fork's keys and lines picked from the keyboard
+
 ## [0.17.0] - 2026-11-26
 
 ### Features
