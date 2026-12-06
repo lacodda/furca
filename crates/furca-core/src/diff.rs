@@ -464,7 +464,7 @@ impl Repository {
             };
             cache
                 .set_resource(
-                    id,
+                    Some(id),
                     kind_of(mode),
                     path.as_bytes().as_bstr(),
                     kind,
@@ -481,7 +481,7 @@ impl Repository {
                 .is_none_or(|s| matches!(s.content, Content::Text { .. }))
         });
         let algorithm = match outcome.operation {
-            Operation::InternalDiff { algorithm } if texts_only => Some(algorithm),
+            Operation::InternalDiff { algorithm, .. } if texts_only => Some(algorithm),
             _ => None,
         };
         let Some(algorithm) = algorithm else {
@@ -709,7 +709,7 @@ fn file_change(change: ChangeDetached) -> Option<FileChange> {
             source_location,
             source_entry_mode,
             source_id,
-            diff,
+            similarity,
             entry_mode,
             id,
             location,
@@ -723,11 +723,9 @@ fn file_change(change: ChangeDetached) -> Option<FileChange> {
             } else {
                 FileStatus::Renamed
             };
-            // No line statistics means the content did not change at all;
-            // otherwise git's figure, which drops the fraction.
-            let similarity = diff.map_or(100, |stats| {
-                (stats.similarity.clamp(0.0, 1.0) * 100.0).floor() as u8
-            });
+            // No score means the content did not change at all; otherwise
+            // git's figure, which drops the fraction.
+            let similarity = similarity.map_or(100, |score| score.percentage());
             Some(file(
                 location.as_ref(),
                 status,
