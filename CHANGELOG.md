@@ -8,6 +8,18 @@ last release, which follow [Conventional Commits](https://www.conventionalcommit
 $ git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
 ```
 
+## [0.19.0] - 2026-12-06
+
+### Build
+- Raise the MSRV to 1.95
+
+### Features
+- Blame a file and read its history from any commit
+- A file's history and blame, with jumps and heat by age
+
+### Breaking Changes
+- Blame a file and read its history from any commit
+
 ## [0.18.0] - 2026-12-02
 
 ### Bug Fixes
