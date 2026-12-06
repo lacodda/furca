@@ -5,7 +5,9 @@
 use std::path::Path;
 use std::process::Command;
 
-use furca_core::{Content, Endings, FileChange, FileMode, FileStatus, LineKind, Repository};
+use furca_core::{
+    Content, Endings, FileChange, FileMode, FileStatus, LineCount, LineKind, Repository,
+};
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -516,16 +518,16 @@ fn a_file_history_follows_the_file_through_its_renames() {
     let finished = fixture.commit("finished");
 
     let repo = fixture.open();
-    let log = repo.file_log("essay.md", 10).expect("log");
+    let log = repo.file_log("HEAD", "essay.md", 10).expect("log");
     let seen: Vec<(&str, &str, FileStatus, Option<&str>)> = log
         .commits
         .iter()
         .map(|r| {
             (
                 r.commit.id.as_str(),
-                r.path.as_str(),
-                r.status,
-                r.from.as_deref(),
+                r.change.path.as_str(),
+                r.change.status,
+                r.change.from.as_deref(),
             )
         })
         .collect();
@@ -544,32 +546,282 @@ fn a_file_history_follows_the_file_through_its_renames() {
         ]
     );
     assert!(!log.truncated);
+    // Each revision says what it did as a commit's changes say it: the sides
+    // and the lines, and a move with how much it kept.
+    let counted: Vec<Option<LineCount>> = log.commits.iter().map(|r| r.change.lines).collect();
+    assert_eq!(
+        counted,
+        [
+            Some(LineCount {
+                added: 1,
+                removed: 0
+            }),
+            Some(LineCount {
+                added: 0,
+                removed: 0
+            }),
+            Some(LineCount {
+                added: 1,
+                removed: 1
+            }),
+            Some(LineCount {
+                added: 30,
+                removed: 0
+            }),
+        ]
+    );
+    assert_eq!(log.commits[1].change.similarity, Some(100));
+    assert!(log.commits[3].change.before.is_none());
+    for revision in &log.commits {
+        let listed = repo.changes(&revision.commit.id).expect("changes");
+        assert_eq!(
+            &revision.change,
+            file(&listed.files, &revision.change.path),
+            "the history and the commit agree on {}",
+            revision.commit.subject
+        );
+        // Read whole, as the window opens it.
+        let diff = repo.diff(&revision.change).expect("diff");
+        assert!(diff.after.is_some() || revision.change.status == FileStatus::Deleted);
+    }
     // Each revision's path reads the file as it was there.
     assert!(
-        repo.file_at(&edited, &log.commits[2].path)
+        repo.file_at(&edited, &log.commits[2].change.path)
             .expect("read")
             .is_some()
     );
 
-    let cut = repo.file_log("essay.md", 2).expect("log");
+    let cut = repo.file_log("HEAD", "essay.md", 2).expect("log");
     assert_eq!(cut.commits.len(), 2);
     assert!(cut.truncated);
+
+    // From the commit before a move, the history is the old path's.
+    let before = repo
+        .file_log(&format!("{moved}^"), "draft.md", 10)
+        .expect("log");
+    let ids: Vec<&str> = before
+        .commits
+        .iter()
+        .map(|r| r.commit.id.as_str())
+        .collect();
+    assert_eq!(ids, [edited.as_str(), born.as_str()]);
+    assert!(
+        repo.file_log("no-such-revision", "essay.md", 10).is_err(),
+        "a revision that names nothing is not an empty history"
+    );
 
     std::fs::remove_file(fixture.path().join("essay.md")).expect("remove");
     let gone = fixture.commit("gone");
     let repo = fixture.open();
-    let after = repo.file_log("essay.md", 1).expect("log");
+    let after = repo.file_log("HEAD", "essay.md", 1).expect("log");
     let last = &after.commits[0];
     assert_eq!(
-        (last.commit.id.as_str(), last.status),
+        (last.commit.id.as_str(), last.change.status),
         (gone.as_str(), FileStatus::Deleted)
     );
+    assert!(last.change.after.is_none());
     assert!(
-        repo.file_log("never-there.md", 10)
+        repo.file_log("HEAD", "never-there.md", 10)
             .expect("log")
             .commits
             .is_empty()
     );
+}
+
+#[test]
+fn a_repository_without_commits_has_no_file_history() {
+    let fixture = Fixture::new();
+    let repo = fixture.open();
+    let log = repo.file_log("HEAD", "anything.md", 10).expect("log");
+    assert!(log.commits.is_empty());
+    assert!(!log.truncated);
+}
+
+/// Who git says last changed each line of `path` at `revision`, and the line
+/// it came from there, counted from 0.
+fn git_blame(fixture: &Fixture, revision: &str, path: &str) -> Vec<(String, u32)> {
+    let porcelain = fixture.git(&["blame", "--porcelain", revision, "--", path]);
+    let mut lines = Vec::new();
+    for line in porcelain.lines() {
+        let mut words = line.split(' ');
+        let (Some(id), Some(origin), Some(_)) = (words.next(), words.next(), words.next()) else {
+            continue;
+        };
+        if id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            let origin: u32 = origin.parse().expect("a line number");
+            lines.push((id.to_owned(), origin - 1));
+        }
+    }
+    lines
+}
+
+/// The path git says each commit of the blame of `path` at `revision` had the
+/// file under in its parent - `previous` in the porcelain - and `None` for a
+/// commit that added it.
+fn git_previous(
+    fixture: &Fixture,
+    revision: &str,
+    path: &str,
+) -> std::collections::BTreeMap<String, Option<String>> {
+    let porcelain = fixture.git(&["blame", "--porcelain", revision, "--", path]);
+    let mut previous = std::collections::BTreeMap::new();
+    let mut commit = String::new();
+    for line in porcelain.lines() {
+        let first = line.split(' ').next().unwrap_or_default();
+        if first.len() == 40 && first.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            commit = first.to_owned();
+            previous.entry(commit.clone()).or_insert(None);
+        } else if let Some(rest) = line.strip_prefix("previous ") {
+            let (_, file) = rest.split_once(' ').expect("an id and a path");
+            previous.insert(commit.clone(), Some(file.to_owned()));
+        }
+    }
+    previous
+}
+
+/// The same, from furca's blame: a line at a time.
+fn our_blame(blame: &furca_core::Blame) -> Vec<(String, u32)> {
+    blame
+        .hunks
+        .iter()
+        .flat_map(|hunk| {
+            (0..hunk.lines.count).map(move |offset| (hunk.commit.clone(), hunk.origin + offset))
+        })
+        .collect()
+}
+
+#[test]
+fn a_blame_names_the_commit_that_last_changed_each_line_as_git_does() {
+    let fixture = Fixture::new();
+    fixture.write("story.md", lines(6, "line"));
+    let first = fixture.commit("first");
+    fixture.write(
+        "story.md",
+        lines(6, "line").replace("line 3\n", "line three\n"),
+    );
+    let second = fixture.commit("second");
+    std::fs::rename(
+        fixture.path().join("story.md"),
+        fixture.path().join("tale.md"),
+    )
+    .expect("rename");
+    fixture.write(
+        "tale.md",
+        String::from("title\n") + &lines(6, "line").replace("line 3\n", "line three\n"),
+    );
+    let third = fixture.commit("third");
+
+    let repo = fixture.open();
+    let blame = repo
+        .blame("HEAD", "tale.md")
+        .expect("blame")
+        .expect("a file");
+    assert_eq!(blame.commit, third);
+    assert_eq!(blame.path, "tale.md");
+    assert!(matches!(
+        blame.content,
+        Content::Text {
+            endings: Endings::Lf
+        }
+    ));
+    assert_eq!(
+        blame.text.as_deref(),
+        Some("title\nline 1\nline 2\nline three\nline 4\nline 5\nline 6\n")
+    );
+    assert_eq!(our_blame(&blame), git_blame(&fixture, "HEAD", "tale.md"));
+    let runs: Vec<(u32, u32, &str, &str, u32)> = blame
+        .hunks
+        .iter()
+        .map(|hunk| {
+            (
+                hunk.lines.start,
+                hunk.lines.count,
+                hunk.commit.as_str(),
+                hunk.path.as_str(),
+                hunk.origin,
+            )
+        })
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            (0, 1, third.as_str(), "tale.md", 0),
+            (1, 2, first.as_str(), "story.md", 0),
+            (3, 1, second.as_str(), "story.md", 2),
+            (4, 3, first.as_str(), "story.md", 3),
+        ]
+    );
+    // Where each commit found the file, which the step before it blames: the
+    // move's commit found it under its old path, the first found nothing.
+    let previous: std::collections::BTreeMap<String, Option<String>> = blame
+        .hunks
+        .iter()
+        .map(|hunk| (hunk.commit.clone(), hunk.previous.clone()))
+        .collect();
+    assert_eq!(previous, git_previous(&fixture, "HEAD", "tale.md"));
+    assert_eq!(previous[&third].as_deref(), Some("story.md"));
+    assert_eq!(previous[&first], None);
+    let mut named: Vec<&str> = blame
+        .commits
+        .iter()
+        .map(|commit| commit.id.as_str())
+        .collect();
+    named.sort_unstable();
+    let mut expected = vec![first.as_str(), second.as_str(), third.as_str()];
+    expected.sort_unstable();
+    assert_eq!(named, expected, "each commit named once");
+
+    // Before the change that made line three, under the path it had there,
+    // every line is the first commit's.
+    let before = repo
+        .blame(&format!("{second}^"), "story.md")
+        .expect("blame")
+        .expect("a file");
+    assert_eq!(before.commit, first);
+    assert_eq!(before.hunks.len(), 1);
+    assert_eq!(before.hunks[0].commit, first);
+    assert_eq!(
+        our_blame(&before),
+        git_blame(&fixture, &format!("{second}^"), "story.md")
+    );
+}
+
+#[test]
+fn a_blame_of_what_is_not_text_has_no_lines_and_of_nothing_is_none() {
+    let fixture = Fixture::new();
+    fixture.write("image.bin", [0_u8, 1, 2, 3, 0, 255]);
+    fixture.write("empty.txt", "");
+    fixture.write("open.txt", "no newline at the end");
+    fixture.write("dir/inner.txt", "inside\n");
+    fixture.commit("binary");
+
+    let repo = fixture.open();
+    let binary = repo
+        .blame("HEAD", "image.bin")
+        .expect("blame")
+        .expect("a file");
+    assert_eq!(binary.content, Content::Binary);
+    assert!(binary.text.is_none());
+    assert!(binary.hunks.is_empty());
+    let empty = repo
+        .blame("HEAD", "empty.txt")
+        .expect("blame")
+        .expect("a file");
+    assert_eq!(empty.text.as_deref(), Some(""));
+    assert!(empty.hunks.is_empty());
+    let open = repo
+        .blame("HEAD", "open.txt")
+        .expect("blame")
+        .expect("a file");
+    assert_eq!(open.hunks.len(), 1);
+    assert_eq!(open.hunks[0].lines.count, 1);
+    assert_eq!(repo.blame("HEAD", "missing.txt").expect("blame"), None);
+    assert_eq!(
+        repo.blame("HEAD", "dir").expect("blame"),
+        None,
+        "a directory is no file"
+    );
+    assert!(repo.blame("no-such-revision", "open.txt").is_err());
 }
 
 #[test]

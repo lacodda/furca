@@ -58,6 +58,9 @@ enum Command {
     Log {
         #[command(flatten)]
         common: Common,
+        /// Where the history starts: an id, a branch, a tag, `abc123^` for what came before a change. Defaults to HEAD.
+        #[arg(conflicts_with = "all")]
+        revision: Option<String>,
         /// How many commits to show at most.
         #[arg(short = 'n', long, default_value_t = 100)]
         limit: usize,
@@ -67,6 +70,17 @@ enum Command {
         /// The file whose history to show, followed through its renames.
         #[arg(last = true, value_name = "PATH")]
         file: Option<String>,
+    },
+    /// Show who last changed each line of a file, as HEAD or another commit left it.
+    Blame {
+        #[command(flatten)]
+        common: Common,
+        /// The commit to read the file at: an id, a branch, a tag, `abc123^` for the file before a change. Defaults to HEAD.
+        #[arg(default_value = "HEAD")]
+        revision: String,
+        /// The file, followed through its renames.
+        #[arg(last = true, value_name = "PATH", required = true)]
+        file: String,
     },
     /// Show a commit: who made it, its message, and the files it changed with their lines and sizes.
     Show {
@@ -530,23 +544,43 @@ fn run(command: Command) -> Result<Answer, String> {
         }
         Command::Log {
             common,
+            revision,
             limit,
             file: Some(file),
             ..
         } => {
             let log = open(&common.repo)?
-                .file_log(&file, limit)
+                .file_log(revision.as_deref().unwrap_or("HEAD"), &file, limit)
                 .map_err(|e| e.to_string())?;
             emit(common.json, &log, show::file_log_text)
         }
         Command::Log {
-            common, limit, all, ..
+            common,
+            revision,
+            limit,
+            all,
+            ..
         } => {
-            let tips = if all { Tips::All } else { Tips::Head };
+            let tips = match revision {
+                Some(revision) => Tips::Revisions(vec![revision]),
+                None if all => Tips::All,
+                None => Tips::Head,
+            };
             let log = open(&common.repo)?
                 .log(tips, limit)
                 .map_err(|e| e.to_string())?;
             emit(common.json, &log, log_text)
+        }
+        Command::Blame {
+            common,
+            revision,
+            file,
+        } => {
+            let blame = open(&common.repo)?
+                .blame(&revision, &file)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("{revision} has no file {file}"))?;
+            emit(common.json, &blame, show::blame_text)
         }
         Command::Show { common, revision } => {
             let details = open(&common.repo)?

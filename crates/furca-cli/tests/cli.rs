@@ -853,17 +853,74 @@ fn log_after_a_double_dash_is_the_history_of_one_file_through_a_rename() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
     assert!(
-        lines[0].contains(" R ") && lines[0].ends_with("(old.md -> new.md)"),
+        lines[0].contains(" R ") && lines[0].ends_with("(old.md -> new.md) +0 -0"),
         "{text}"
     );
     assert!(
-        lines[1].contains(" A ") && lines[1].ends_with("(old.md)"),
+        lines[1].contains(" A ") && lines[1].ends_with("(old.md) +6 -0"),
         "{text}"
     );
 
     let value = json(&furca_in(dir.path(), "log", &["--json", "--", "new.md"]));
-    assert_eq!(value["commits"][0]["status"], "renamed");
-    assert_eq!(value["commits"][1]["path"], "old.md");
+    assert_eq!(value["commits"][0]["change"]["status"], "renamed");
+    assert_eq!(value["commits"][0]["change"]["from"], "old.md");
+    assert_eq!(value["commits"][0]["change"]["similarity"], 100);
+    assert_eq!(value["commits"][1]["change"]["path"], "old.md");
+    assert_eq!(value["commits"][1]["change"]["lines"]["added"], 6);
+
+    // From the commit before the move, the history of the old path.
+    let before = stdout(&furca_in(dir.path(), "log", &["HEAD^", "--", "old.md"]));
+    assert_eq!(before.lines().count(), 1, "{before}");
+    assert!(before.contains(" A "), "{before}");
+    // And a revision without a path starts the whole history there.
+    let first = stdout(&furca_in(dir.path(), "log", &["HEAD^"]));
+    assert_eq!(first.lines().count(), 1, "{first}");
+    assert!(first.trim_end().ends_with("first"), "{first}");
+}
+
+#[test]
+fn blame_names_the_commit_of_each_line_and_reads_the_file_before_a_change() {
+    let dir = repo_with_changes();
+    let path = dir.path();
+    let (first, second) = (rev(path, "HEAD^"), rev(path, "HEAD"));
+
+    let text = stdout(&furca_in(path, "blame", &["--", "notes.txt"]));
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            format!("{} 2023-11-14 Ada Author 1  one", &first[..7]),
+            format!("{} 2023-11-14 Ada Author 2  2", &second[..7]),
+            format!("{} 2023-11-14 Ada Author 3  three", &first[..7]),
+            format!("{} 2023-11-14 Ada Author 4  four", &second[..7]),
+        ]
+    );
+    // A file moved since says the path each line had.
+    let moved = stdout(&furca_in(path, "blame", &["--", "new.md"]));
+    assert!(
+        moved.lines().all(|line| line.contains(" old.md ")),
+        "{moved}"
+    );
+
+    let value = json(&furca_in(path, "blame", &["--json", "--", "notes.txt"]));
+    assert_eq!(value["commit"], second.as_str());
+    assert_eq!(value["hunks"].as_array().map(Vec::len), Some(4));
+    assert_eq!(value["hunks"][1]["commit"], second.as_str());
+    assert_eq!(value["hunks"][1]["lines"]["start"], 1);
+    assert_eq!(value["hunks"][2]["origin"], 2);
+    assert_eq!(value["commits"].as_array().map(Vec::len), Some(2));
+
+    let before = stdout(&furca_in(path, "blame", &["HEAD^", "--", "notes.txt"]));
+    assert_eq!(before.lines().count(), 3, "{before}");
+    assert!(
+        before.lines().all(|line| line.starts_with(&first[..7])),
+        "{before}"
+    );
+
+    let binary = stdout(&furca_in(path, "blame", &["--", "logo.png"]));
+    assert!(binary.contains("logo.png is a binary file"), "{binary}");
+    let missing = refusal(&furca_in(path, "blame", &["HEAD^", "--", "logo.png"]));
+    assert!(missing.contains("HEAD^ has no file logo.png"), "{missing}");
 }
 
 /// What `furca` said on standard error, for a run that refused.

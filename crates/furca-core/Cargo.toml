@@ -19,7 +19,7 @@ categories = ["development-tools"]
 # the `-safe` twin that used to stand for that.
 # `basic` brings objects and references, `revision` the history walk,
 # `status` the working tree's changes.
-gix = { version = "0.90.0", default-features = false, features = ["max-performance", "sha1", "basic", "revision", "status"] }
+gix = { version = "0.90.0", default-features = false, features = ["max-performance", "sha1", "basic", "revision", "status", "blame"] }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 # Hearing the working tree change; only the window needs it (`watch`).

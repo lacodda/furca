@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::Repository;
-use crate::diff::FileStatus;
+use crate::diff::{Content, FileChange, FileMode, FileStatus, Side};
 use crate::error::{Error, Source, wrap};
 use crate::log::Commit;
 
@@ -14,37 +14,60 @@ pub struct FileLog {
     pub truncated: bool,
 }
 
-/// A commit that changed the file, and the path the file had there.
+/// A commit that changed the file, and what it did to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct FileRevision {
     pub commit: Commit,
-    /// The file's path in this commit - for a deletion, the path it had -
-    /// which is what [`Repository::file_at`] reads it by.
-    pub path: String,
-    pub status: FileStatus,
-    /// Where the file was before, when this commit moved it.
-    pub from: Option<String>,
+    /// The file's change in this commit, as [`Repository::changes`] lists
+    /// one: its path there - for a deletion, the path it had - which is what
+    /// [`Repository::file_at`] and [`Repository::blame`] read it by, how it
+    /// changed, where a move took it from, what each side holds and the
+    /// lines. [`Repository::diff`] reads its lines whole.
+    pub change: FileChange,
 }
 
+/// An entry of a tree: the object and what kind of entry it is.
+type Entry = Option<(gix::ObjectId, FileMode)>;
+
 impl Repository {
-    /// The commits that changed the file at `path`, from `HEAD` down its
-    /// first parents, newest first, at most `limit` of them.
+    /// The commits that changed the file at `path`, from the commit
+    /// `revision` names down its first parents, newest first, at most
+    /// `limit` of them.
+    ///
+    /// `revision` is anything git understands - `HEAD`, a branch, a tag, an
+    /// id, `abc123^` for the history before a change. A repository without
+    /// commits has no history, and `HEAD` there is an empty log rather than
+    /// an error; any other revision that names no commit is an error.
     ///
     /// A merge counts when it changed the file against the line it was
     /// merged into. A rename is followed, as `git log --follow` does: past
     /// the commit that moved the file, its history goes on under the old
     /// path. A path that is not there now still has a history if it was
     /// there once.
-    pub fn file_log(&self, path: &str, limit: usize) -> Result<FileLog, Error> {
-        let head = self.inner.head().map_err(wrap(Error::Head))?;
-        let Some(head) = head.id() else {
-            return Ok(FileLog {
-                commits: Vec::new(),
-                truncated: false,
-            });
+    pub fn file_log(&self, revision: &str, path: &str, limit: usize) -> Result<FileLog, Error> {
+        let start = if revision == "HEAD" {
+            let head = self.inner.head().map_err(wrap(Error::Head))?;
+            match head.id() {
+                Some(id) => id.detach(),
+                None => {
+                    return Ok(FileLog {
+                        commits: Vec::new(),
+                        truncated: false,
+                    });
+                }
+            }
+        } else {
+            self.resolve(revision)?
         };
-        let mut id = head.detach();
+        let mut cache = self
+            .inner
+            .diff_resource_cache_for_tree_diff()
+            .map_err(|e| Error::Diff {
+                path: path.to_owned(),
+                source: e.into(),
+            })?;
+        let mut id = start;
         let mut path = path.to_owned();
         let mut current = self.entry_at(id, &path)?;
         let mut commits = Vec::new();
@@ -65,20 +88,35 @@ impl Repository {
                     (Some(parent), None, Some(_)) => self.renamed_from(parent, id, &path)?,
                     _ => None,
                 };
-                let status = match (&previous, &current, &moved_from) {
+                let before = match (parent, &moved_from) {
+                    (Some(parent), Some(from)) => self.entry_at(parent, from)?,
+                    _ => previous,
+                };
+                let status = match (&before, &current, &moved_from) {
                     (_, _, Some(_)) => FileStatus::Renamed,
                     (None, _, None) => FileStatus::Added,
                     (_, None, None) => FileStatus::Deleted,
                     _ => FileStatus::Modified,
                 };
-                commits.push(FileRevision {
-                    commit: self.read_commit(id)?,
+                let mut change = FileChange {
                     path: path.clone(),
                     status,
                     from: moved_from.clone(),
+                    similarity: None,
+                    before: unread(before),
+                    after: unread(current),
+                    lines: None,
+                };
+                // What each side holds and the lines, read as a commit's
+                // changes read them: the list says what a revision did
+                // without a second read for each.
+                self.compare(&mut cache, &change)?.fill(&mut change);
+                commits.push(FileRevision {
+                    commit: self.read_commit(id)?,
+                    change,
                 });
-                if let (Some(parent), Some(from)) = (parent, moved_from) {
-                    previous = self.entry_at(parent, &from)?;
+                if let Some(from) = moved_from {
+                    previous = before;
                     path = from;
                 }
             }
@@ -97,7 +135,7 @@ impl Repository {
         }
     }
 
-    fn first_parent(&self, id: gix::ObjectId) -> Result<Option<gix::ObjectId>, Error> {
+    pub(crate) fn first_parent(&self, id: gix::ObjectId) -> Result<Option<gix::ObjectId>, Error> {
         let commit = self.inner.find_commit(id).map_err(|e| Error::Commit {
             id: id.to_string(),
             source: e.into(),
@@ -107,7 +145,7 @@ impl Repository {
 
     /// The path the file at `path` in `commit` was moved from, when
     /// `commit` renamed it rather than adding it.
-    fn renamed_from(
+    pub(crate) fn renamed_from(
         &self,
         parent: gix::ObjectId,
         commit: gix::ObjectId,
@@ -141,4 +179,14 @@ impl Repository {
             _ => None,
         }))
     }
+}
+
+/// A side of a change known by its entry alone, before its blob is read.
+fn unread(entry: Entry) -> Option<Side> {
+    entry.map(|(id, mode)| Side {
+        id: Some(id.to_string()),
+        mode,
+        content: Content::Unread,
+        size: None,
+    })
 }

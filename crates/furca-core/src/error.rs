@@ -44,6 +44,12 @@ pub enum Error {
         #[source]
         source: Source,
     },
+    #[error("could not blame {path}: {source}")]
+    Blame {
+        path: String,
+        #[source]
+        source: Source,
+    },
     #[error("could not read the working tree's changes: {0}")]
     Status(#[source] Source),
     #[error("could not read the submodules: {0}")]

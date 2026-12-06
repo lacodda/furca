@@ -4,12 +4,12 @@ description: Show the history, newest first, parents after their children - or t
 ---
 
 ```sh
-furca log [-C PATH] [-n LIMIT] [--all] [--json]
-furca log [-C PATH] [-n LIMIT] [--json] -- PATH
+furca log [-C PATH] [-n LIMIT] [--all] [--json] [REVISION]
+furca log [-C PATH] [-n LIMIT] [--json] [REVISION] -- PATH
 ```
 
-Walks the history from `HEAD` and prints one line per commit: short id, author
-date, author, subject.
+Walks the history from `HEAD` - or from `REVISION`, any commit git can name - and
+prints one line per commit: short id, author date, author, subject.
 
 ```console
 $ furca log -n 3
@@ -32,23 +32,29 @@ parent first. furca orders by the graph and uses time only to break ties.
 ## The history of one file
 
 After `--`, a path: the commits that changed that file, newest first, each with
-what it did to it and the path the file had there.
+what it did to it, the path the file had there, and the lines it added and
+removed.
 
 ```console
-$ furca log -- docs/guide.md
-f9f9b99 2026-10-28 R Ada Author  feat: greet by name  (docs/intro.md -> docs/guide.md)
-352b6ca 2026-10-27 A Ada Author  feat: greet and say goodbye  (docs/intro.md)
+$ furca log -- src/greet.rs
+6aa3aaf 2026-11-02 M Ada Author  feat: say goodbye by name  (src/greet.rs) +2 -2
+641b253 2026-10-28 R Bob Builder  feat: greet by name  (src/hello.rs -> src/greet.rs) +1 -1
+f2374b5 2026-10-27 A Ada Author  feat: greet and say goodbye  (src/hello.rs) +7 -0
 ```
 
-The walk goes from `HEAD` down the first parents, so a merge counts when it
+The walk goes from `HEAD` - or `REVISION`; `abc123^` is the history before the
+change `abc123` made - down the first parents, so a merge counts when it
 changed the file against the line it was merged into. A rename is followed, as
 `git log --follow` does: past the commit that moved the file, its history goes
 on under the old path. A path that is not there now still has a history if it
-was there once - the commit that deleted it comes first.
+was there once - the commit that deleted it comes first. A file that is not
+text has no lines to count.
 
-With `--json` each entry is `{ "commit": …, "path": …, "status": …, "from": … }`:
-the commit as below, the file's path in it, `added`, `deleted`, `modified` or
-`renamed`, and the path it was moved from.
+With `--json` each entry is `{ "commit": …, "change": … }`: the commit as below,
+and the file's change in it as [show](/furca/reference/show/) lists a commit's
+files - `path`, `status` (`added`, `deleted`, `modified` or `renamed`), `from`,
+`similarity`, what each side holds and the `lines`. Its `path` is the one
+[blame](/furca/reference/blame/) reads the file by in that commit.
 
 ## JSON
 
@@ -94,6 +100,7 @@ A repository without commits prints an empty `commits` list, not an error.
 | --- | --- |
 | `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
 | `-n, --limit <N>` | How many commits to show at most. Defaults to `100`. |
+| `REVISION` | Where the walk starts: an id, a branch, a tag, `abc123^` for what came before a change. Defaults to `HEAD`. Not with `--all`. |
 | `--all` | Start from every branch, remote-tracking branch and tag as well as `HEAD`, as `git log --all` does - the history a graph shows. Not with a path. |
 | `-- PATH` | The history of one file instead, followed through its renames. |
 | `--json` | Print JSON instead of text. |

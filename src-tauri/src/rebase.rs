@@ -110,7 +110,7 @@ pub async fn absorb_targets(
         let steps = repo.rewritable(TARGETS).map_err(|e| e.to_string())?;
         let touching: HashSet<String> = match &file {
             Some(file) => repo
-                .file_log(file, TARGETS)
+                .file_log("HEAD", file, TARGETS)
                 .map_err(|e| e.to_string())?
                 .commits
                 .into_iter()

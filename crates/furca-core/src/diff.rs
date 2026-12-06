@@ -132,7 +132,7 @@ pub enum Content {
     /// Not opened yet: [`Repository::status`] lists a working copy without
     /// reading its files. [`Repository::diff`] and
     /// [`StatusCache::read_files`](crate::StatusCache::read_files) read them.
-    /// A commit's changes never carry this.
+    /// A commit's changes, a file's history and a blame never carry this.
     Unread,
 }
 
@@ -306,16 +306,7 @@ impl Repository {
         after: &gix::Tree<'_>,
         cache: &mut gix::diff::blob::Platform,
     ) -> Result<Vec<ChangeDetached>, Source> {
-        let config = self.inner.config_snapshot();
-        // A diff.renames that cannot be read is taken as unset rather than
-        // failing the commit: it is a fact about the configuration.
-        let (rewrites, configured) = gix::diff::new_rewrites(config.plumbing(), true)?;
-        let rewrites = if configured {
-            rewrites
-        } else {
-            Some(Default::default())
-        };
-        let options = gix::diff::Options::default().with_rewrites(rewrites);
+        let options = gix::diff::Options::default().with_rewrites(self.rewrites()?);
         let empty = self.inner.empty_tree();
         let before = before.unwrap_or(&empty);
         let mut changes = Vec::new();
@@ -332,6 +323,20 @@ impl Repository {
             options.into(),
         )?;
         Ok(changes)
+    }
+
+    /// How renames are found: under the repository's `diff.renames`, on
+    /// unless it says otherwise, as in git.
+    pub(crate) fn rewrites(&self) -> Result<Option<gix::diff::Rewrites>, Source> {
+        let config = self.inner.config_snapshot();
+        // A diff.renames that cannot be read is taken as unset rather than
+        // failing the read: it is a fact about the configuration.
+        let (rewrites, configured) = gix::diff::new_rewrites(config.plumbing(), true)?;
+        Ok(if configured {
+            rewrites
+        } else {
+            Some(Default::default())
+        })
     }
 
     /// A commit as a reader opens it: [`Repository::commit`], the whole
@@ -585,6 +590,13 @@ impl Compared {
         &self,
         file: &mut FileChange,
     ) -> Option<(Option<String>, Option<String>)> {
+        self.fill(file);
+        self.texts.clone()
+    }
+
+    /// Writes what was read into `file`: both sides, the lines, and a
+    /// rename's figure when it has none of its own.
+    pub(crate) fn fill(&self, file: &mut FileChange) {
         file.before = self.before.clone();
         file.after = self.after.clone();
         file.lines = self.lines;
@@ -593,7 +605,6 @@ impl Compared {
         {
             file.similarity = self.similarity;
         }
-        self.texts.clone()
     }
 }
 

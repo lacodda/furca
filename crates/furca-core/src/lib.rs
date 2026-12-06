@@ -27,6 +27,15 @@
 //!     println!("{}: {} hunks", file.path, diff.hunks.len());
 //! }
 //!
+//! // One file's history, and who last changed each of its lines.
+//! let history = repo.file_log("HEAD", "README.md", 20)?;
+//! println!("{} commits changed it", history.commits.len());
+//! if let Some(blame) = repo.blame("HEAD", "README.md")? {
+//!     for hunk in &blame.hunks {
+//!         println!("{} lines from {}", hunk.lines.count, &hunk.commit[..7]);
+//!     }
+//! }
+//!
 //! // The working copy: staged, unstaged, untracked; no file opened yet.
 //! let status = repo.status()?;
 //! for file in &status.unstaged {
@@ -35,6 +44,7 @@
 //! # Ok::<(), furca_core::Error>(())
 //! ```
 
+mod blame;
 mod branch;
 mod commit_graph;
 mod conflict;
@@ -62,6 +72,7 @@ mod walk;
 mod watch;
 mod worktree;
 
+pub use blame::{Blame, BlameHunk};
 pub use branch::{Checkout, Deleted, Switched};
 pub use commit_graph::CommitGraph;
 pub use conflict::{Block, BlockKind, Conflict, Pick, Resolution, Texts};

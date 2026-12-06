@@ -2,7 +2,7 @@
 //! it, its lines as a patch, and the working copy.
 
 use furca_core::{
-    ConflictKind, Content, Details, Endings, FileChange, FileLog, FileStatus, HeadSummary,
+    Blame, ConflictKind, Content, Details, Endings, FileChange, FileLog, FileStatus, HeadSummary,
     LineKind, Patch, Repository, Side, Status, StatusCache, Warning,
 };
 use furca_release::message::Finding;
@@ -280,16 +280,14 @@ pub fn file_log_text(log: &FileLog) -> String {
         .map(|revision| {
             let commit = &revision.commit;
             let date = commit.author.time.get(..10).unwrap_or(&commit.author.time);
-            let path = match &revision.from {
-                Some(from) => format!("{from} -> {}", revision.path),
-                None => revision.path.clone(),
-            };
             format!(
-                "{} {date} {} {}  {}  ({path})",
+                "{} {date} {} {}  {}  ({}){}",
                 super::short(&commit.id),
-                letter(revision.status),
+                letter(revision.change.status),
                 commit.author.name,
-                commit.subject
+                commit.subject,
+                shown_path(&revision.change),
+                counts(&revision.change)
             )
         })
         .collect();
@@ -300,6 +298,88 @@ pub fn file_log_text(log: &FileLog) -> String {
         ));
     }
     lines.join("\n")
+}
+
+/// What a revision did to the file's lines, as ` +3 -1`; nothing for a side
+/// that is not text.
+fn counts(file: &FileChange) -> String {
+    match file.lines {
+        Some(lines) => format!(" +{} -{}", lines.added, lines.removed),
+        None => String::new(),
+    }
+}
+
+/// The text `furca blame` prints: each line of the file after the commit
+/// that last changed it - short id, author date and author - and its number;
+/// the path it had there too, when the file was moved since.
+pub fn blame_text(blame: &Blame) -> String {
+    let Some(text) = &blame.text else {
+        return match blame.content {
+            Content::Lfs { .. } => format!(
+                "{} is stored in git LFS: there are no lines to blame",
+                blame.path
+            ),
+            _ => format!(
+                "{} is a binary file: there are no lines to blame",
+                blame.path
+            ),
+        };
+    };
+    if blame.hunks.is_empty() {
+        return format!("{} is empty", blame.path);
+    }
+    let commits: std::collections::HashMap<&str, &furca_core::Commit> = blame
+        .commits
+        .iter()
+        .map(|commit| (commit.id.as_str(), commit))
+        .collect();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let author = |id: &str| {
+        commits
+            .get(id)
+            .map_or("", |commit| commit.author.name.as_str())
+    };
+    let widest = blame
+        .hunks
+        .iter()
+        .map(|hunk| author(&hunk.commit).chars().count())
+        .max()
+        .unwrap_or(0);
+    let moved = blame.hunks.iter().any(|hunk| hunk.path != blame.path);
+    let path_width = blame
+        .hunks
+        .iter()
+        .map(|hunk| hunk.path.chars().count())
+        .max()
+        .unwrap_or(0);
+    let total = blame
+        .hunks
+        .last()
+        .map_or(0, |hunk| hunk.lines.start + hunk.lines.count);
+    let number_width = total.to_string().len();
+    let mut out = Vec::with_capacity(total as usize);
+    for hunk in &blame.hunks {
+        let date = commits.get(hunk.commit.as_str()).map_or("", |commit| {
+            commit.author.time.get(..10).unwrap_or(&commit.author.time)
+        });
+        let path = if moved {
+            format!(" {:<path_width$}", hunk.path)
+        } else {
+            String::new()
+        };
+        for offset in 0..hunk.lines.count {
+            let at = hunk.lines.start + offset;
+            let line = lines.get(at as usize).copied().unwrap_or_default();
+            out.push(format!(
+                "{} {date} {:<widest$}{path} {:>number_width$}  {}",
+                super::short(&hunk.commit),
+                author(&hunk.commit),
+                at + 1,
+                line.strip_suffix('\r').unwrap_or(line)
+            ));
+        }
+    }
+    out.join("\n")
 }
 
 /// A hunk's side as the `@@` line writes it: 1-based, and a run of no lines

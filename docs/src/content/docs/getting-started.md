@@ -92,10 +92,15 @@ if let Some(file) = changes.files.first() {
     println!("{}: {} hunks", file.path, diff.hunks.len());
 }
 
-// A file as it was, byte for byte, and the commits that changed it,
-// followed through its renames.
+// A file as it was, byte for byte, the commits that changed it - followed
+// through its renames, from any commit - and who last changed each line.
 let bytes = repo.file_at("HEAD~3", "README.md")?;
-let history = repo.file_log("README.md", 20)?;
+let history = repo.file_log("HEAD", "README.md", 20)?;
+if let Some(blame) = repo.blame("HEAD", "README.md")? {
+    for hunk in &blame.hunks {
+        println!("{} lines from {}", hunk.lines.count, &hunk.commit[..7]);
+    }
+}
 ```
 
 ## Build from source
