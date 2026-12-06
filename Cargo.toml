@@ -13,7 +13,7 @@ homepage = "https://lacodda.github.io/furca/"
 # dependency (human_format), 1.88 is the first version that builds. Raised only
 # when a dependency or a feature needs it; see the CI `msrv` job, which builds on
 # this number so it cannot silently rot.
-rust-version = "1.88"
+rust-version = "1.95"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

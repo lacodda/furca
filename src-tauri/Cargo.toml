@@ -9,7 +9,7 @@ repository.workspace = true
 # The window follows its framework: Tauri 2.12 needs 1.90. The crates people
 # build from crates.io keep the workspace's lower number; the CI `msrv` job
 # holds each package to its own.
-rust-version = "1.90"
+rust-version = "1.95"
 # The desktop app ships as an installer, never as a crate.
 publish = false
 # Presentation rasters are for the README and the release page, not for anyone
