@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Cloud, FileDiff, FilePen, GitBranch, GitCommitHorizontal, Tag as TagIcon } from 'lucide-react'
+import { Cloud, FileClock, FileDiff, FilePen, GitBranch, GitCommitHorizontal, Tag as TagIcon } from 'lucide-react'
 import { useCommands } from '@/components/ui/commands'
+import { api, failure } from '@/lib/api'
 import { detailsIfRead } from '@/lib/details'
+import { openFile, type Pane } from '@/lib/file-view'
 import type { GraphRow } from '@/lib/generated/GraphRow'
 import type { Sidebar } from '@/lib/generated/Sidebar'
 import { findCommits } from '@/lib/graph'
@@ -105,6 +107,30 @@ export function RepoCommands({ path, sidebar, chosen, onJump, onChanges }: RepoC
 
   const ask = (prompt: Omit<Prompt, 'empty'>) => openPalette({ ...prompt, empty: t('palette.noRefs') })
 
+  /** Asks which file, among the ones git tracks, and opens its history or
+   * its blame. */
+  const pickFile = (pane: Pane) => {
+    const id = pane === 'blame' ? 'blame-file' : 'file-history'
+    api.trackedFiles(path).then(
+      (files) =>
+        openPalette({
+          id,
+          placeholder: t('file.pickFile'),
+          empty: t('file.noFiles'),
+          // A path in conflict is in the index once for each side.
+          entries: [...new Set(files)].map(
+            (file): Entry => ({
+              id: `tracked:${file}`,
+              label: file,
+              icon: <FileClock />,
+              run: () => openFile(path, { root: 'HEAD', path: file, chosen: null, line: null }, pane),
+            }),
+          ),
+        }),
+      (cause: unknown) => openPalette({ id, placeholder: t('file.pickFile'), empty: failure(cause), entries: [] }),
+    )
+  }
+
   useCommands([
     {
       ...bound(t, 'checkout'),
@@ -166,6 +192,8 @@ export function RepoCommands({ path, sidebar, chosen, onJump, onChanges }: RepoC
         }),
       enabled: refs !== undefined && !busy,
     },
+    { ...bound(t, 'file-history'), run: () => pickFile('change'), enabled: head?.commit != null },
+    { ...bound(t, 'blame-file'), run: () => pickFile('blame'), enabled: head?.commit != null },
     {
       ...bound(t, 'new-tag'),
       run: () => {

@@ -10,6 +10,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Splitter, SplitterHandle, SplitterPane } from '@/components/ui/splitter'
 import { fileTree, folderIds } from '@/lib/changes'
 import { useDetails } from '@/lib/details'
+import { openFile as openFileView } from '@/lib/file-view'
 import type { Details as Read } from '@/lib/generated/Details'
 import type { FileChange } from '@/lib/generated/FileChange'
 import type { Layout } from '@/lib/generated/Layout'
@@ -157,6 +158,15 @@ function Opened({
                 file={file}
                 layout={layout.diff}
                 onLayout={(diff) => onLayout({ ...layout, diff })}
+                onFile={(pane) =>
+                  openFileView(
+                    path,
+                    // The whole history from HEAD with this commit chosen, or -
+                    // for a commit HEAD did not come by - its own.
+                    { root: 'HEAD', path: file.path, chosen: details.commit.id, line: null, otherwise: details.commit.id },
+                    pane,
+                  )
+                }
               />
             )}
           </SplitterPane>

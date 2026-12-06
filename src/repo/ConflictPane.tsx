@@ -15,40 +15,10 @@ import { short } from '@/lib/names'
 import { useHalfway } from '@/lib/repos'
 import { useWorkingCopy } from '@/lib/working'
 import { ConfirmDiscard } from './ConfirmDiscard'
-
-type ResolverModule = typeof import('./Resolver')
+import { lazyModule } from './lazy'
 
 /** The resolver, fetched with CodeMirror when the first conflict is opened. */
-let loaded: ResolverModule | null = null
-const loadResolver = () =>
-  import('./Resolver').then((module) => {
-    loaded = module
-    return module
-  })
-
-/** The resolver once it is here; a failed fetch is thrown for the error
- * boundary around it. Not `lazy`, for the reason the diff is not. */
-function useResolver(): ResolverModule | null {
-  const [module, setModule] = useState(loaded)
-  const [failed, setFailed] = useState<{ cause: unknown } | null>(null)
-  useEffect(() => {
-    if (module !== null) return
-    let current = true
-    loadResolver().then(
-      (fetched) => {
-        if (current) setModule(fetched)
-      },
-      (cause: unknown) => {
-        if (current) setFailed({ cause })
-      },
-    )
-    return () => {
-      current = false
-    }
-  }, [module])
-  if (failed !== null) throw failed.cause
-  return module
-}
+const useResolver = lazyModule(() => import('./Resolver')).useModule
 
 /** What the two sides are called, as a person knows them: the branch on our
  * side, and on theirs what is being merged, picked, reverted or replayed. In

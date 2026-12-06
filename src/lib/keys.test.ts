@@ -11,6 +11,8 @@ const DOC_NAMES: Record<string, string> = {
   Mod: 'Ctrl',
   ArrowDown: '↓',
   ArrowUp: '↑',
+  ArrowLeft: '←',
+  ArrowRight: '→',
   Escape: 'Esc',
 }
 const spelled = (keys: string) =>

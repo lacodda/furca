@@ -15,16 +15,17 @@ import type { TFunction } from 'i18next'
  * The keys follow Fork where Fork has one for the same thing - Ctrl+P for the
  * palette, Ctrl+B to check a branch out, Ctrl+0 for HEAD, Ctrl+Alt+Enter to
  * commit and push - and the browser for the tabs, where Fork has its own
- * Ctrl+1 and the window had the browser's first. `Mod` is Ctrl, and Command on
+ * Ctrl+1 and the window had the browser's first, and for going back and
+ * forward between the places a file's view jumped to. `Mod` is Ctrl, and Command on
  * a Mac; `Ctrl+Tab` is the control key on both.
  */
 
 /** Where the focus has to be for a command to answer: anywhere in the window,
  * or inside one part of it - which then outranks the window there. */
-export type Place = 'window' | 'graph' | 'changes' | 'diff'
+export type Place = 'window' | 'graph' | 'changes' | 'diff' | 'file'
 
 /** The headings the sheet and the palette list commands under, in order. */
-export const GROUPS = ['window', 'tabs', 'views', 'history', 'remote', 'branches', 'changes', 'diff'] as const
+export const GROUPS = ['window', 'tabs', 'views', 'history', 'file', 'remote', 'branches', 'changes', 'diff'] as const
 export type Group = (typeof GROUPS)[number]
 
 interface Row {
@@ -69,6 +70,13 @@ export const KEYS = {
   head: row('history', ['Mod+0']),
   'copy-id': row('history', ['Mod+C'], 'graph'),
   'copy-commit': row('history', ['Mod+Shift+C'], 'graph'),
+
+  'file-history': row('file'),
+  'blame-file': row('file'),
+  'file-back': row('file', ['Alt+ArrowLeft'], 'file'),
+  'file-forward': row('file', ['Alt+ArrowRight'], 'file'),
+  'blame-change': row('file', ['Alt+Enter'], 'file'),
+  'blame-before': row('file', ['Alt+ArrowDown'], 'file'),
 
   fetch: row('remote', ['Mod+Shift+F']),
   pull: row('remote', ['Mod+Shift+L']),

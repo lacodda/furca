@@ -195,6 +195,51 @@ changed for no visible reason.
 The window keeps where you put the borders between the graph, the files and
 the change, and which way changes are drawn, with the tabs.
 
+## A file's history and blame
+
+**History** and **Blame** above the change of a file - in a commit's details or
+in **Local changes** - open the file in a view of its own, as Fork's file history
+does; so do **Show the history of a file** and **Blame a file** in the palette,
+which ask which of the tracked files. The left column keeps a row for the file
+under the views until you close it.
+
+![The history of src/render.rs: on the left the five commits that changed it, newest first, the oldest named as coming from src/draw.rs; on the right the newest one's blame - each run of lines beside its short id, author and how long ago, the column washed brighter the newer the run, from last year's lines barely tinted to yesterday's bright - and the legend of the five steps of heat in the header beside Change and Blame](../../../assets/window-blame.png)
+
+Down the left are the commits that changed the file, newest first, each with how
+it changed it, who made it and when, and the lines it added and removed. The
+history goes from `HEAD` down the first parents, so a merge counts when it
+changed the file against the line it was merged into, and it follows the file
+through its renames: past the commit that moved it, the history goes on under
+the old path, which the rows name. Opened from a commit's details, that commit
+is chosen in it - or, for a commit `HEAD` never came by, the history is read from
+the commit itself, and the header says **up to** it, with **From HEAD** beside.
+Two hundred commits are read at first; **Read further back** reads more.
+
+On the right is the commit chosen. **Change** shows what it did to the file, as
+under the graph. **Blame** shows the file as it left it, each run of lines beside
+the commit that last changed them - its short id, its author and how long ago -
+and hovering them tells the subject, the address and the date in full. The
+column is heated by age, in dowel's five steps from **this week** to **longer
+ago**, so the code nobody has touched in a year reads as such at a glance; the
+legend in the header names the steps, and the words beside each run say the same
+for whoever does not tell the shades apart.
+
+From a line of the blame the view jumps, and keeps the places it jumped from:
+
+| | |
+| --- | --- |
+| A click on a run's commit, or <kbd>Alt</kbd>+<kbd>Enter</kbd> on its line | The change that made the line: its commit is chosen in the history - or, for a commit of a branch merged in, the history is read from it - and its blame opens at the line. |
+| **↶** beside the run, or <kbd>Alt</kbd>+<kbd>↓</kbd> | The file before that change: the blame of the commit's first parent, under the path the file had there, about where the line was. Pressed again and again, it walks a line back through every change it went through. |
+| <kbd>Alt</kbd>+<kbd>←</kbd> and <kbd>Alt</kbd>+<kbd>→</kbd> | Back to where the view was before a jump, at the line you jumped from, and forward again. The arrows in the header do the same. |
+
+**Show in the history** takes the graph to the commit chosen. A binary or a git
+LFS file has no lines to blame, and says so; a commit that deleted the file
+offers its blame from before the change. Everything here is read in the app
+through gitoxide, as the graph is: no `git blame` runs, and nothing is written.
+The CLI has the same reads, [log](/furca/reference/log/#the-history-of-one-file)
+and [blame](/furca/reference/blame/). See
+[ADR 0026](https://github.com/lacodda/furca/blob/main/docs/adr/0026-a-blame-is-read-in-process-and-a-jump-is-a-place-to-come-back-to.md).
+
 ## Local changes
 
 **Local changes** (<kbd>Ctrl</kbd>+<kbd>L</kbd>; <kbd>Ctrl</kbd>+<kbd>H</kbd> goes

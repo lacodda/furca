@@ -1,5 +1,6 @@
 import { invoke, type Channel } from '@tauri-apps/api/core'
 import type { AbsorbTarget } from './generated/AbsorbTarget'
+import type { Blame } from './generated/Blame'
 import type { Conflict } from './generated/Conflict'
 import type { Deleted } from './generated/Deleted'
 import type { Details } from './generated/Details'
@@ -7,6 +8,7 @@ import type { FastForward } from './generated/FastForward'
 import type { Fetched } from './generated/Fetched'
 import type { FileChange } from './generated/FileChange'
 import type { FileDiff } from './generated/FileDiff'
+import type { FileLog } from './generated/FileLog'
 import type { Finder } from './generated/Finder'
 import type { GitRun } from './generated/GitRun'
 import type { Found } from './generated/Found'
@@ -83,6 +85,15 @@ export const api = {
   details: (path: string, id: string) => invoke<Details>('details', { path, id }),
   /** One file's change, as `details` listed it: both texts and the hunks. */
   fileDiff: (path: string, file: FileChange) => invoke<FileDiff>('file_diff', { path, file }),
+  /** The commits that changed `file`, from `revision` down its first parents,
+   * newest first and at most `limit`, each with what it did to the file. */
+  fileLog: (path: string, revision: string, file: string, limit: number) =>
+    invoke<FileLog>('file_log', { path, revision, file, limit }),
+  /** `file` as `revision` left it, with the commit that last changed each
+   * line; `null` when there is no file there. */
+  blame: (path: string, revision: string, file: string) => invoke<Blame | null>('blame', { path, revision, file }),
+  /** The paths git tracks, as the index has them. */
+  trackedFiles: (path: string) => invoke<string[]>('tracked_files', { path }),
   /** Keeps the working copy of `path` up to date, in place of the one kept
    * now, and reads it whole if it was that one already; `null` keeps none.
    * What it finds arrives as `working-copy` events. */

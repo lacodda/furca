@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, X } from 'lucide-react'
+import { ArrowRight, History, ScanText, X } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,55 +15,22 @@ import type { FileChange } from '@/lib/generated/FileChange'
 import type { FileDiff } from '@/lib/generated/FileDiff'
 import type { Hunk } from '@/lib/generated/Hunk'
 import type { Picked } from '@/lib/generated/Picked'
+import type { Pane } from '@/lib/file-view'
 import { short } from '@/lib/names'
 import { NO_PICKS, pickCount, pickedOf, stillPicked, wholeHunk, type Picks } from '@/lib/picks'
 import type { HunkAct } from './CodeDiff'
 import { ConfirmDiscard } from './ConfirmDiscard'
+import { lazyModule } from './lazy'
 
-type CodeDiffModule = typeof import('./CodeDiff')
-
-/** The drawing of a change, once it has been fetched. */
-let loaded: CodeDiffModule | null = null
-
-/** CodeMirror, fetched when the first diff is opened; `preloadDiff` fetches
- * it sooner, once the first frame is out of the way. */
-const loadCodeDiff = () =>
-  import('./CodeDiff').then((module) => {
-    loaded = module
-    return module
-  })
+/** The drawing of a change, fetched with CodeMirror when the first diff is
+ * opened; `preloadDiff` fetches it sooner, once the first frame is out of the
+ * way. */
+const codeDiff = lazyModule(() => import('./CodeDiff'))
+const loadCodeDiff = codeDiff.load
+const useCodeDiff = codeDiff.useModule
 
 export function preloadDiff(): void {
   void loadCodeDiff()
-}
-
-/**
- * The drawing of a change, or `null` until it is here. Not `lazy` and
- * `Suspense`: React holds back what a boundary reveals for 300 ms after it
- * drew the fallback, so that spinners do not flash - and a first diff worth
- * 90 ms of work took 400. A failed fetch is thrown for the error boundary
- * around the drawing, as `lazy` would.
- */
-function useCodeDiff(): CodeDiffModule | null {
-  const [module, setModule] = useState(loaded)
-  const [failed, setFailed] = useState<{ cause: unknown } | null>(null)
-  useEffect(() => {
-    if (module !== null) return
-    let current = true
-    loadCodeDiff().then(
-      (fetched) => {
-        if (current) setModule(fetched)
-      },
-      (cause: unknown) => {
-        if (current) setFailed({ cause })
-      },
-    )
-    return () => {
-      current = false
-    }
-  }, [module])
-  if (failed !== null) throw failed.cause
-  return module
 }
 
 /** Starts loading the language of the file at `path` beside the read of
@@ -95,6 +62,7 @@ export function DiffPane({
   layout,
   onLayout,
   lines,
+  onFile,
 }: {
   path: string
   scope: string
@@ -102,6 +70,9 @@ export function DiffPane({
   layout: DiffLayout
   onLayout: (layout: DiffLayout) => void
   lines?: LineActions
+  /** Opens the file's own view on its history or its blame, when it has
+   * one: not for a file git has never had. */
+  onFile?: (pane: Pane) => void
 }) {
   const { t } = useTranslation()
   const shown = useFileDiff(path, scope, file)
@@ -211,6 +182,18 @@ export function DiffPane({
           )}
           <span className="truncate">{file.path}</span>
         </span>
+        {onFile !== undefined && (
+          <span className="flex shrink-0 items-center">
+            <Button size="xs" variant="icon" title={t('file.historyTitle')} onClick={() => onFile('change')}>
+              <History aria-hidden />
+              {t('file.history')}
+            </Button>
+            <Button size="xs" variant="icon" title={t('file.blameTitle')} onClick={() => onFile('blame')}>
+              <ScanText aria-hidden />
+              {t('file.blame')}
+            </Button>
+          </span>
+        )}
         {known.similarity !== null && known.similarity < 100 && (
           <span className="shrink-0 text-dim">{t('details.similar', { percent: known.similarity })}</span>
         )}

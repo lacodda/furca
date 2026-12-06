@@ -1,6 +1,6 @@
 ---
 title: The keyboard
-description: The command palette - commands, branches, tags, commits and files behind one key - picking the lines of a change without a pointer, and every key the window answers to.
+description: The command palette - commands, branches, tags, commits and files behind one key - picking the lines of a change without a pointer, walking a line back through its changes, and every key the window answers to.
 ---
 
 Everything the window does from a key is one table in its source: the key that
@@ -108,6 +108,20 @@ anywhere, a field included, when the key is one a field has no use for.
 | <kbd>Ctrl</kbd>+<kbd>0</kbd> | Go to HEAD |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the commit id |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy the short id and subject |
+
+### File history and blame
+
+**Show the history of a file** and **Blame a file** have no key: they are run
+from the palette, or from **History** and **Blame** above a file's change. The
+keys below answer while the focus is in the file's view; the two that act on a
+line act on the one under the cursor in the blame.
+
+| Keys | |
+| --- | --- |
+| <kbd>Alt</kbd>+<kbd>←</kbd> | Back to where the file was |
+| <kbd>Alt</kbd>+<kbd>→</kbd> | Forward again |
+| <kbd>Alt</kbd>+<kbd>Enter</kbd> | Show the change that made the line |
+| <kbd>Alt</kbd>+<kbd>↓</kbd> | Blame the file before that change |
 
 ### Remote
 

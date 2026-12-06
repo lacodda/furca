@@ -49,6 +49,8 @@ macro_rules! for_each_root {
             furca_desktop_lib::graph::Seeker,
             furca_core::Details,
             furca_core::FileDiff,
+            furca_core::FileLog,
+            furca_core::Blame,
             furca_desktop_lib::working::WorkingCopy,
             furca_desktop_lib::commit::ConsoleLine,
             furca_desktop_lib::commit::MessageCheck,

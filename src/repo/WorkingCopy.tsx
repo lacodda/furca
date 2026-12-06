@@ -18,6 +18,7 @@ import type { Picked } from '@/lib/generated/Picked'
 import type { Layout } from '@/lib/generated/Layout'
 import type { Status } from '@/lib/generated/Status'
 import type { Warning } from '@/lib/generated/Warning'
+import { openFile } from '@/lib/file-view'
 import { bound } from '@/lib/keys'
 import { actOn, discardOf, readAs, rowToShow, useWorkingCopy, type Area, type Chosen, type Discard } from '@/lib/working'
 import { Composer } from './Composer'
@@ -239,6 +240,12 @@ function Lists({
               layout={layout.diff}
               onLayout={(diff) => onLayout({ ...layout, diff })}
               lines={lines}
+              // An untracked file, or one only just added, has no history yet.
+              onFile={
+                shown?.area === 'untracked' || file.status === 'added'
+                  ? undefined
+                  : (pane) => openFile(path, { root: 'HEAD', path: file.from ?? file.path, chosen: null, line: null }, pane)
+              }
             />
           ) : null}
         </SplitterPane>

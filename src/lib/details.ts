@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, failure } from './api'
+import type { Blame } from './generated/Blame'
 import type { Details } from './generated/Details'
 import type { FileChange } from './generated/FileChange'
 import type { FileDiff } from './generated/FileDiff'
+import type { FileLog } from './generated/FileLog'
 import type { Read } from './repos'
 
 /*
@@ -41,6 +43,9 @@ class Kept<T> {
 
 const details = new Kept<Details>()
 const diffs = new Kept<FileDiff>()
+const logs = new Kept<FileLog>()
+/** `null` is a read too: the commit has no file there. */
+const blames = new Kept<Blame | null>()
 
 const READING = { state: 'reading' } as const
 
@@ -103,6 +108,32 @@ export function useFileDiff(path: string, scope: string, file: FileChange | null
     markAsked()
     return api.fileDiff(path, file)
   })
+}
+
+/** The history of `file` from `revision`, at most `limit` revisions. A history
+ * read from `HEAD` is kept under the commit `HEAD` was on, `head`: it is
+ * another history once `HEAD` moves. */
+export function useFileLog(
+  path: string,
+  revision: string | null,
+  file: string,
+  limit: number,
+  head: string | null,
+): Shown<FileLog> | null {
+  const key = revision === null ? null : `${path}
+${revision === 'HEAD' ? `HEAD@${head ?? ''}` : revision}
+${file}
+${String(limit)}`
+  return useLatest(key, logs, () => api.fileLog(path, revision ?? 'HEAD', file, limit))
+}
+
+/** `file` as the commit `revision` left it, with the commit of each line;
+ * `null` when there is no file there. A commit never changes, so neither does
+ * its blame. */
+export function useBlame(path: string, revision: string | null, file: string): Shown<Blame | null> | null {
+  return useLatest(revision === null ? null : `${path}
+${revision}
+${file}`, blames, () => api.blame(path, revision ?? 'HEAD', file))
 }
 
 /* The first diff the window opens is the one a measurement times, from the

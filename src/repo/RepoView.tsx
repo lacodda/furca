@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FilePen, History, Rocket, SquareTerminal } from 'lucide-react'
+import { FileClock, FilePen, History, Rocket, SquareTerminal } from 'lucide-react'
 import { cn } from 'dowel-ui'
 import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/list-row'
@@ -13,6 +13,7 @@ import type { Tab } from '@/lib/generated/Tab'
 import { api } from '@/lib/api'
 import { positionOf, rowAt, searchGraph, showBranch, useGraph } from '@/lib/graph'
 import { labelsByCommit, nextMatch, type Label } from '@/lib/graph-labels'
+import { useFileView, current as filePosition } from '@/lib/file-view'
 import { bound, KEYS } from '@/lib/keys'
 import { readState, useRelease } from '@/lib/release'
 import { failed, useConsole } from '@/lib/console'
@@ -21,6 +22,7 @@ import { refresh, useMaintenance, useSidebar } from '@/lib/repos'
 import { counted, useWorkingCopy } from '@/lib/working'
 import { ConsolePanel } from './ConsolePanel'
 import { Details } from './Details'
+import { FileView } from './FileView'
 import { GraphView } from './GraphView'
 import { HalfwayBar } from './Halfway'
 import { CommitMenu } from './Refs'
@@ -32,8 +34,8 @@ import { Toolbar } from './Toolbar'
 import { WorkingCopyView } from './WorkingCopy'
 
 /** What the middle of the window shows of a repository: its history, what is
- * not committed yet, or its release. */
-type View = 'history' | 'changes' | 'release'
+ * not committed yet, its release, or the history of one file. */
+type View = 'history' | 'changes' | 'release' | 'file'
 
 /** What each tab had chosen and was searching for, kept while the window
  * is: going back to a tab finds it as it was left. */
@@ -68,6 +70,17 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
   }, [selected])
   const [query, setQuery] = useState(() => kept.get(path)?.query ?? '')
   const [view, setView] = useState<View>(() => kept.get(path)?.view ?? 'history')
+  // A file opened from anywhere - a diff's header, a file's menu, the palette -
+  // turns the view to it; a file closed turns it back to the history.
+  const file = useFileView(path)
+  const opened = file?.opened ?? 0
+  const [seenOpened, setSeenOpened] = useState(opened)
+  if (opened !== seenOpened) {
+    setSeenOpened(opened)
+    if (file !== null) setView('file')
+  }
+  if (view === 'file' && file === null) setView('history')
+  const fileName = file === null ? null : (filePosition(file).path.split('/').at(-1) ?? null)
   const copy = useWorkingCopy(path)
   const changes = copy.state === 'read' ? counted(copy.status, copy.counts).total : null
   const release = useRelease(path)
@@ -270,6 +283,16 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
             >
               {t('views.history')}
             </RowButton>
+            {file !== null && (
+              <RowButton
+                selected={view === 'file'}
+                start={<FileClock aria-hidden />}
+                title={filePosition(file).path}
+                onClick={() => setView('file')}
+              >
+                <span className="truncate">{fileName}</span>
+              </RowButton>
+            )}
             {releasable && (
               <RowButton
                 selected={view === 'release'}
@@ -316,6 +339,11 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
           {view === 'release' && (
             <div className="min-h-0 flex-1">
               <ReleasePanel path={path} layout={layout} onLayout={onLayout} />
+            </div>
+          )}
+          {view === 'file' && (
+            <div className="min-h-0 flex-1">
+              <FileView path={path} layout={layout} onLayout={onLayout} head={head} onJump={jump} />
             </div>
           )}
           {/* Kept drawn behind the working copy: coming back finds the graph
