@@ -1090,7 +1090,9 @@ impl Release {
             .as_ref()
             .map(|install| &install.files)
             .filter(|files| !files.is_empty());
-        let (mut asked, mut blind, mut wrong) = (0, Vec::new(), Vec::new());
+        let needed = self.config.installers();
+        let mut asked = BTreeSet::new();
+        let (mut read, mut blind, mut wrong) = (0, Vec::new(), Vec::new());
         for path in &present {
             let full = self.root.join(path);
             let text = std::fs::read_to_string(&full).map_err(|source| Error::Read {
@@ -1098,20 +1100,26 @@ impl Release {
                 source,
             })?;
             let targets = install::targets(&text);
+            // One for a system the release page has nothing for, and that asks
+            // for nothing: a script that only says so, if it is there at all.
+            if targets.is_empty() && !needed.contains(path) {
+                continue;
+            }
+            read += 1;
             if targets.is_empty() {
                 match named {
-                    Some(files) => asked += files.len(),
+                    Some(files) => asked.extend(files.keys().cloned()),
                     None => blind.push(format!("{path} names no target furca can read")),
                 }
             }
             for target in targets {
-                asked += 1;
                 let in_table = named.is_some_and(|files| files.keys().any(|k| k.contains(&target)));
                 if !in_table && !page.assets.iter().any(|a| a.contains(&target)) {
                     wrong.push(format!(
                         "{path} asks for {target}, and no file of `[page] assets` is built for it"
                     ));
                 }
+                asked.insert(target);
             }
         }
         Ok(if !wrong.is_empty() {
@@ -1135,8 +1143,10 @@ impl Release {
                 "installers",
                 Status::Pass,
                 format!(
-                    "{} ask for {asked} targets the release page carries",
-                    plural(present.len(), "installer")
+                    "{} {} for {} the release page carries",
+                    plural(read, "installer"),
+                    if read == 1 { "asks" } else { "ask" },
+                    plural(asked.len(), "target")
                 ),
                 Vec::new(),
             )

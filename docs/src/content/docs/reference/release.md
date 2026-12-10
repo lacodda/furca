@@ -107,7 +107,7 @@ followed: the release takes the next free number.
 | `changelog` | The changelog already has a section for the new number while the manifests still carry the old one - the run would write it twice. Once the manifests carry the new number, the section is the release's own. A missing section for the last release is a warning. |
 | `registries` | A registry could not be asked, so the number is not proven free. A package no registry has seen is a warning: the first publish is by hand, and only then can a tag publish it. |
 | `trigger` | Pushing the tag would not start `ci.publish`: its tag filter leaves the tag out, it starts on pushed branches only, or it cannot be read. A held trigger - no push event at all - is a warning, and the bump puts it back (see below). |
-| `installers` | `tools/install.ps1` or `tools/install.sh` asks for a target - `x86_64-unknown-linux-musl`, or the tail of one built from a variable - that no file of `[page] assets` is built for. An installer whose targets cannot be read, or `[page]` missing, is a warning. |
+| `installers` | `tools/install.ps1` or `tools/install.sh` asks for a target - `x86_64-unknown-linux-musl`, or the tail of one built from a variable - that no file of `[page] assets` is built for. An installer whose targets cannot be read, or `[page]` missing, is a warning. An installer for a system the page has no file for is not looked for, and one that is there only to say so is no warning. |
 | `record` | Never fails. A warning when there is no stage to read. |
 
 `warn` is worth reading and does not stop the release; `fail` does.
@@ -462,7 +462,7 @@ reported at once; an unknown key is a problem, not something to ignore.
 | `package[].manifest` | The manifest that describes the package. |
 | `package[].wraps` | The package of another registry this one ships the binary of - an npm wrapper around a crate's CLI, which may share its name. The two must describe the product the same way. |
 | `page.assets` | The files the tag's release page has to carry, `{tag}` and `{version}` filled in. `verify` checks the page has them; `installers` checks every target an installer asks for is among them. |
-| `post.install` | Install the release for the owner after the publish with `tools/install.ps1` and `tools/install.sh`, which must exist, and prove it. |
+| `post.install` | Install the release for the owner after the publish with `tools/install.ps1` and `tools/install.sh`, and prove it. The one for each system `page.assets` has files for must exist: a product for Windows alone needs no `install.sh`. |
 | `post.install.bin` | The program the installers put on the `PATH`; the project's name when left out. Upper-cased, it prefixes the installers' variables: `FURCA_VERSION`. |
 | `post.install.aliases` | Other names the installers make for it, such as `tn` for `turnout`; each must be the same build. |
 | `post.install.files` | The file of the release page that holds the program for a target, by target, where the file's name does not say: a desktop release's `app_{version}_amd64.AppImage`. Written as `page.assets` writes it, and it has to be one of them. A file that is not an archive is the program itself. A target it does not name goes by an archive with the target in its name, as before. |

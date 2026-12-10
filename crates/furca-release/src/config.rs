@@ -55,6 +55,30 @@ impl PageAssets {
     }
 }
 
+/// The systems an installer is for: `install.ps1` is Windows', `install.sh`
+/// every other's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum System {
+    Windows,
+    Unix,
+}
+
+/// The system a release page's file is built for, as its name says it: by the
+/// target in it, or by a kind of file only one system runs. `None` when the
+/// name does not say, as for a checksum or a plain `app.zip`.
+fn system_of(asset: &str) -> Option<System> {
+    let name = asset.to_ascii_lowercase();
+    let says = |words: &[&str]| words.iter().any(|word| name.contains(word));
+    let ends = |ends: &[&str]| ends.iter().any(|end| name.ends_with(end));
+    if says(&["darwin", "macos", "linux"]) || ends(&[".appimage", ".deb", ".rpm", ".dmg"]) {
+        Some(System::Unix)
+    } else if says(&["windows"]) || ends(&[".exe", ".msi"]) {
+        Some(System::Windows)
+    } else {
+        None
+    }
+}
+
 /// A file's name for one release, `{tag}` and `{version}` filled in.
 pub(crate) fn filled(name: &str, tag: &str, version: &semver::Version) -> String {
     name.replace("{tag}", tag)
@@ -313,7 +337,7 @@ impl Config {
             }
         }
         if let Some(install) = &self.post.install {
-            for installer in crate::install::INSTALLERS {
+            for installer in self.installers() {
                 if !root.join(installer).is_file() {
                     problems.push(format!("the installer `{installer}` does not exist"));
                 }
@@ -377,6 +401,24 @@ impl Config {
         problems
     }
 
+    /// The installers the release needs: the ones for the systems the release
+    /// page has files for. A page whose files do not say, or no `[page]` at
+    /// all, needs both.
+    pub fn installers(&self) -> Vec<&'static str> {
+        let [windows, unix] = crate::install::INSTALLERS;
+        let assets = self.page.iter().flat_map(|page| &page.assets);
+        let targets = self.post.install.iter().flat_map(|i| i.files.keys());
+        let systems: Vec<System> = assets
+            .chain(targets)
+            .filter_map(|name| system_of(name))
+            .collect();
+        [(System::Windows, windows), (System::Unix, unix)]
+            .into_iter()
+            .filter(|(system, _)| systems.is_empty() || systems.contains(system))
+            .map(|(_, installer)| installer)
+            .collect()
+    }
+
     /// The program `[post.install]` installs: its `bin`, or the project's
     /// name.
     pub fn bin<'a>(&'a self, install: &'a Install) -> &'a str {
@@ -403,5 +445,32 @@ impl Config {
                     path == entry
                 }
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{System, system_of};
+
+    #[test]
+    fn a_files_name_says_the_system_it_is_for_or_nothing() {
+        for (asset, system) in [
+            (
+                "app-{tag}-x86_64-pc-windows-msvc.zip",
+                Some(System::Windows),
+            ),
+            ("app_{version}_x64-setup.exe", Some(System::Windows)),
+            ("app-{tag}-aarch64-apple-darwin.tar.gz", Some(System::Unix)),
+            (
+                "app-{tag}-x86_64-unknown-linux-gnu.tar.gz",
+                Some(System::Unix),
+            ),
+            ("app_{version}_amd64.AppImage", Some(System::Unix)),
+            ("app_{version}_aarch64.dmg", Some(System::Unix)),
+            ("update.txt", None),
+            ("app-{tag}.zip", None),
+        ] {
+            assert_eq!(system_of(asset), system, "{asset}");
+        }
     }
 }
