@@ -157,7 +157,9 @@ Each one is:
 - **stale** - anything else, and the release stops.
 
 An example that means "some version" writes the shape, `vX.Y.Z`, which is no
-version at all and never goes stale. A number that is history - the release
+version at all and never goes stale. The target in an archive's name
+(`furca-vX.Y.Z-aarch64-apple-darwin`) ends the number; it is no pre-release.
+A number that is history - the release
 that first did a thing - goes inside a block whose end is stated:
 
 ```md

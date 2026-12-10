@@ -230,6 +230,10 @@ fn version_at(line: &str, at: usize) -> Option<usize> {
             .iter()
             .take_while(|b| b.is_ascii_alphanumeric() || **b == b'.' || **b == b'-')
             .count();
+        // `v0.2.0-aarch64-unknown-linux-gnu.tar.gz` would parse as a
+        // pre-release, words and dots and all: an archive's target is the
+        // end of the number, with a real pre-release before it or without.
+        let tail = target_at(&line[core + 1..]).map_or(tail, |target| tail.min(target));
         let mut stop = core + 1 + tail;
         while stop > core + 1 && matches!(bytes[stop - 1], b'.' | b'-') {
             stop -= 1;
@@ -249,6 +253,24 @@ fn version_at(line: &str, at: usize) -> Option<usize> {
         };
         !glued && semver::Version::parse(&line[at..end]).is_ok()
     })
+}
+
+/// Where the first target triple in `text` begins, such as
+/// `aarch64-apple-darwin`, if it names one before its first space.
+fn target_at(text: &str) -> Option<usize> {
+    let word = text.split_whitespace().next()?;
+    ["-pc-", "-unknown-", "-apple-"]
+        .iter()
+        .filter_map(|vendor| word.find(vendor))
+        .min()
+        .map(|vendor| {
+            let arch = word[..vendor]
+                .bytes()
+                .rev()
+                .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+                .count();
+            vendor - arch
+        })
 }
 
 #[cfg(test)]
@@ -275,6 +297,33 @@ mod tests {
             ["v0.2.0", "v0.2.0"]
         );
         assert_eq!(versions("e.g. FURCA_VERSION=v1.0.0-rc.1."), ["v1.0.0-rc.1"]);
+    }
+
+    /// `aarch64` is a word a pre-release may be, where `x86_64` is not: both
+    /// archives are of the same release.
+    #[test]
+    fn the_target_in_an_archives_name_is_no_pre_release() {
+        for target in [
+            "aarch64-unknown-linux-gnu.tar.gz",
+            "aarch64-apple-darwin.tar.gz",
+            "x86_64-pc-windows-msvc.zip",
+            "x86_64-unknown-linux-musl",
+        ] {
+            assert_eq!(
+                versions(&format!("furca-v0.9.0-{target} 4 MB")),
+                ["v0.9.0"],
+                "{target}"
+            );
+            assert_eq!(
+                versions(&format!("furca-v1.0.0-rc.1-{target}")),
+                ["v1.0.0-rc.1"],
+                "{target}"
+            );
+        }
+        assert_eq!(
+            versions("v1.0.0-beta of aarch64-apple-darwin"),
+            ["v1.0.0-beta"]
+        );
     }
 
     #[test]
