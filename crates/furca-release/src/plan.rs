@@ -13,6 +13,7 @@ use serde::Serialize;
 use crate::commits::{self, Change, Tally};
 use crate::config::{Config, Post, Provider, Registry};
 use crate::error::Error;
+use crate::hosting::Place;
 use crate::install::{self, INSTALLERS};
 use crate::manifest::{self, Field};
 use crate::record::{Reading, Record, Stage};
@@ -114,7 +115,7 @@ pub enum Origin {
 pub struct Check {
     /// A stable identifier: `number`, `commits`, `stack`, `manifests`,
     /// `readme`, `descriptions`, `texts`, `changelog`, `registries`,
-    /// `trigger`, `installers`, `record`.
+    /// `remote`, `trigger`, `installers`, `record`.
     pub name: &'static str,
     pub status: Status,
     pub summary: String,
@@ -150,6 +151,8 @@ pub struct Steps {
     pub commit: Option<String>,
     pub ci: CiStep,
     pub tag: Option<String>,
+    /// The remotes the branch and the tag also go to, once the tag is out.
+    pub mirrors: Vec<String>,
     pub publish: Vec<Publish>,
     /// The shop windows the run checks after the publish.
     pub verify: Vec<String>,
@@ -230,6 +233,9 @@ fn would(project: &str, proposed: Option<&Proposal>, steps: &Steps) -> Vec<Would
             .map(|w| format!(", which starts {w}"))
             .unwrap_or_default();
         run.push(("tag", format!("{tag}{publish}")));
+        for mirror in &steps.mirrors {
+            run.push(("mirrors", format!("the branch and {tag} to {mirror}")));
+        }
     }
     for package in &steps.publish {
         let now = if package.first {
@@ -382,6 +388,7 @@ impl Release {
             sources.registries.is_some(),
             released_tag.as_ref(),
         ));
+        checks.push(self.remote_check()?);
         let (trigger, put_back) = self.trigger_check(proposed.as_ref())?;
         checks.push(trigger);
         checks.push(self.installers_check()?);
@@ -432,6 +439,7 @@ impl Release {
                 publish: config.ci.publish.clone(),
             },
             tag: proposed.as_ref().map(|p| p.tag.clone()),
+            mirrors: self.mirrors()?,
             publish: asked
                 .iter()
                 .map(|state| Publish {
@@ -674,6 +682,97 @@ impl Release {
             )
         }));
         Ok((check("manifests", status, summary, details), bump))
+    }
+
+    /// The branch goes to the forge whose CI the run waits for. One that
+    /// follows a mirror would have the run commit, push to the mirror and then
+    /// ask the forge about a repository it does not have.
+    fn remote_check(&self) -> Result<Check, Error> {
+        let provider = self.config.ci.provider;
+        let warn = |summary: String| Ok(check("remote", Status::Warn, summary, Vec::new()));
+        let Some(upstream) = self.repo.upstream()? else {
+            return warn(
+                "HEAD is on no branch that follows a remote, so a run has nowhere to push"
+                    .to_owned(),
+            );
+        };
+        let follows = format!("{} follows {}", upstream.branch, upstream.remote);
+        let Some(place) = Place::from_url(&upstream.url, Some(provider)) else {
+            return warn(format!(
+                "{follows} ({}), which is no address of a forge: a run cannot wait for its CI",
+                upstream.url
+            ));
+        };
+        let fits = |place: &Place| place.on_github_com() == (provider == Provider::Github);
+        if fits(&place) {
+            let mut details = Vec::new();
+            let mirrors = self.mirrors()?;
+            for name in &self.config.project.mirrors {
+                details.push(if mirrors.contains(name) {
+                    format!("{name} gets the branch and the tag once the tag is out")
+                } else if *name == upstream.remote {
+                    format!("{name} is the remote the branch follows, not a mirror of it")
+                } else {
+                    format!("there is no remote {name} in this clone: nothing goes there")
+                });
+            }
+            return Ok(check(
+                "remote",
+                Status::Pass,
+                format!("{follows} on {}", provider.label()),
+                details,
+            ));
+        }
+        let other = self
+            .repo
+            .remotes()?
+            .into_iter()
+            .filter(|remote| remote.name != upstream.remote)
+            .find(|remote| {
+                let url = remote.push_url.as_ref().or(remote.url.as_ref());
+                url.and_then(|url| Place::from_url(url, Some(provider)))
+                    .is_some_and(|place| fits(&place))
+            });
+        // github.com is GitHub and nothing else. Another host may be a GitHub
+        // of a company's own, so it is a mirror only beside a github.com.
+        Ok(match other {
+            Some(other) => check(
+                "remote",
+                Status::Fail,
+                format!(
+                    "{follows} ({}), and the CI is {}'s, where {} is",
+                    upstream.url,
+                    provider.label(),
+                    other.name
+                ),
+                vec![
+                    format!(
+                        "have it follow the forge: `git branch -u {}/{}`",
+                        other.name, upstream.branch
+                    ),
+                    format!(
+                        "a mirror gets the release too once release.toml says `mirrors = [\"{}\"]` under [project]",
+                        upstream.remote
+                    ),
+                ],
+            ),
+            None if place.on_github_com() => check(
+                "remote",
+                Status::Fail,
+                format!(
+                    "{follows} ({}), which is GitHub, and release.toml says the CI is {}'s",
+                    upstream.url,
+                    provider.label()
+                ),
+                Vec::new(),
+            ),
+            None => check(
+                "remote",
+                Status::Pass,
+                format!("{follows} on {}", provider.label()),
+                Vec::new(),
+            ),
+        })
     }
 
     /// One README for every shop window: the root one. No published

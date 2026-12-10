@@ -1032,7 +1032,7 @@ fn a_table_of_files_stands_in_for_the_targets_an_installer_does_not_name() {
     let blind = find(&plan, "installers");
     assert_eq!(blind.status, Status::Warn, "{blind:#?}");
 
-    let table = "\n[post.install.files]\nx86_64-unknown-linux-gnu = \"demo_{version}_app\"\n";
+    let table = "\n[post.install.files]\nx86_64-unknown-linux-gnu = \"demo_{version}_app\"\nx86_64-pc-windows-msvc = \"demo-{tag}.zip\"\n";
     repo.write("release.toml", &format!("{RELEASE}{page}{table}"));
     repo.commit("build: name the file", NOW - DAY);
 
@@ -1090,4 +1090,197 @@ fn an_install_without_its_installers_or_with_a_bad_asset_is_refused() {
     assert!(problems.iter().any(|p| p.contains("tools/install.sh")));
     assert!(problems.iter().any(|p| p.contains("aliases")));
     assert!(problems.iter().any(|p| p.contains("placeholder")));
+}
+
+/// The convention has no one type for an update, and a tool writes `build`.
+#[test]
+fn an_update_of_the_stack_may_be_a_build_commit() {
+    let repo = Repo::released();
+    let a_week_on = Sources {
+        registries: Some(&Held::released()),
+        record: None,
+        now: UNIX_EPOCH + Duration::from_secs(NOW + 7 * DAY),
+    };
+    let stack = || {
+        let plan = Release::open(repo.path())
+            .expect("the repository opens")
+            .plan(&a_week_on)
+            .expect("a plan");
+        find(&plan, "stack").clone()
+    };
+    repo.commit("fix(deps): pin one crate", NOW + 6 * DAY);
+    assert_eq!(stack().status, Status::Fail, "one crate is not the stack");
+
+    repo.commit("build(deps): update the stack", NOW + 6 * DAY);
+    let check = stack();
+    assert_eq!(check.status, Status::Pass, "{check:?}");
+    assert_eq!(check.summary, "updated yesterday");
+}
+
+/// A crate with a life of its own in the product's workspace: its number is
+/// neither compared nor moved, nor is a dependency on it, nor its entry in
+/// the lockfile.
+#[test]
+fn a_member_with_a_version_of_its_own_keeps_it() {
+    let repo = Repo::released();
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.package]\nversion = \"0.2.0\"\ndescription = \"A demo that does one thing.\"\nreadme = \"README.md\"\n\n[workspace.dependencies]\ndemo-seal = { path = \"crates/demo-seal\", version = \"0.1.1\" }\n",
+    );
+    repo.write(
+        "crates/demo/Cargo.toml",
+        "[package]\nname = \"demo\"\nversion.workspace = true\ndescription.workspace = true\nreadme.workspace = true\n\n[dependencies]\ndemo-seal = { path = \"../demo-seal\", version = \"0.1.1\" }\n",
+    );
+    repo.write(
+        "crates/demo-seal/Cargo.toml",
+        "[package]\nname = \"demo-seal\"\nversion = \"0.1.1\"\n",
+    );
+    repo.write(
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"demo\"\nversion = \"0.2.0\"\n\n[[package]]\nname = \"demo-seal\"\nversion = \"0.1.1\"\n",
+    );
+    let toml = RELEASE.replace(
+        "manifest = \"Cargo.toml\"",
+        "manifest = \"crates/demo/Cargo.toml\"",
+    );
+    repo.write("release.toml", &toml);
+    repo.commit("refactor: split the crate", NOW - DAY + 60);
+
+    let plan = repo.plan(&Held::released(), None);
+    assert!(plan.ready, "{:#?}", plan.checks);
+    let manifests = find(&plan, "manifests");
+    assert_eq!(
+        manifests.details,
+        ["crates/demo-seal/Cargo.toml keeps a version of its own, 0.1.1: the release leaves it"]
+    );
+    assert!(
+        plan.steps
+            .bump
+            .iter()
+            .all(|e| !e.path.contains("seal") && !e.at.contains("seal")),
+        "{:#?}",
+        plan.steps.bump
+    );
+    assert!(
+        plan.steps
+            .bump
+            .iter()
+            .any(|e| e.at == "package.demo.version"),
+        "{:#?}",
+        plan.steps.bump
+    );
+
+    // Published with the product, it is the product's number after all.
+    repo.write(
+        "release.toml",
+        &format!(
+            "{toml}\n[[package]]\nregistry = \"crates\"\nname = \"demo-seal\"\nmanifest = \"crates/demo-seal/Cargo.toml\"\n"
+        ),
+    );
+    repo.commit("build: publish the seal", NOW - DAY + 120);
+    let plan = repo.plan(&Held::released(), None);
+    let manifests = find(&plan, "manifests");
+    assert_eq!(manifests.status, Status::Fail, "{manifests:#?}");
+    assert!(manifests.summary.contains("0.1.1, 0.2.0"), "{manifests:#?}");
+}
+
+/// A product for one system: the installer of the others is not asked for, and
+/// one that only says so is not a puzzle.
+#[test]
+fn an_installer_is_needed_only_for_a_system_the_page_has_files_for() {
+    let repo = Repo::released();
+    repo.write(
+        "tools/install.ps1",
+        "$name = \"demo-$tag-x86_64-pc-windows-msvc\"\n",
+    );
+    let toml = format!(
+        "{RELEASE}\n[page]\nassets = [\"demo-{{tag}}-x86_64-pc-windows-msvc.zip\", \"update.txt\"]\n\n[post.install]\n"
+    );
+    repo.write("release.toml", &toml);
+    repo.commit("build: add the installer", NOW - DAY);
+    let plan = repo.plan(&Held::released(), None);
+    let installers = find(&plan, "installers");
+    assert_eq!(installers.status, Status::Pass, "{installers:#?}");
+    assert_eq!(
+        installers.summary,
+        "1 installer asks for 1 target the release page carries"
+    );
+
+    repo.write("tools/install.sh", "echo 'Windows only' >&2\nexit 1\n");
+    repo.commit("build: say it is for Windows", NOW - DAY);
+    let plan = repo.plan(&Held::released(), None);
+    let installers = find(&plan, "installers");
+    assert_eq!(installers.status, Status::Pass, "{installers:#?}");
+
+    // A build for another system, and its installer is missed.
+    std::fs::remove_file(repo.path().join("tools/install.sh")).expect("removed");
+    repo.write(
+        "release.toml",
+        &toml.replace("update.txt", "demo-{tag}-aarch64-apple-darwin.tar.gz"),
+    );
+    match Release::open(repo.path()) {
+        Err(Error::Config(problems)) => assert_eq!(
+            problems,
+            ["the installer `tools/install.sh` does not exist"]
+        ),
+        other => panic!("not refused: {:?}", other.err()),
+    }
+}
+
+/// `main` follows a mirror, and the CI is the forge's: the run would commit,
+/// push to the mirror and wait for a CI that never comes.
+#[test]
+fn a_branch_that_follows_a_mirror_of_the_forge_stops_the_release() {
+    let repo = Repo::released();
+    assert_eq!(
+        find(&repo.plan(&Held::released(), None), "remote").status,
+        Status::Warn,
+        "nowhere to push"
+    );
+
+    for (name, url) in [
+        ("home", "http://forge.example:8080/ada/demo.git"),
+        ("origin", "git@github.com:ada/demo.git"),
+    ] {
+        repo.git(&["remote", "add", name, url], NOW);
+    }
+    repo.git(&["config", "branch.main.remote", "home"], NOW);
+    repo.git(&["config", "branch.main.merge", "refs/heads/main"], NOW);
+    let plan = repo.plan(&Held::released(), None);
+    let remote = find(&plan, "remote");
+    assert_eq!(remote.status, Status::Fail, "{remote:#?}");
+    assert!(!plan.ready);
+    assert!(
+        remote.details[0].ends_with("`git branch -u origin/main`"),
+        "{remote:#?}"
+    );
+
+    repo.git(&["config", "branch.main.remote", "origin"], NOW);
+    repo.write(
+        "release.toml",
+        &RELEASE.replace(
+            "as_written = [\"docs/adr/\"]",
+            "as_written = [\"docs/adr/\"]\nmirrors = [\"home\", \"away\"]",
+        ),
+    );
+    repo.commit("build: name the mirrors", NOW - DAY);
+    let plan = repo.plan(&Held::released(), None);
+    let remote = find(&plan, "remote");
+    assert_eq!(remote.status, Status::Pass, "{remote:#?}");
+    assert_eq!(remote.summary, "main follows origin on GitHub");
+    assert_eq!(
+        remote.details,
+        [
+            "home gets the branch and the tag once the tag is out",
+            "there is no remote away in this clone: nothing goes there"
+        ]
+    );
+    assert_eq!(plan.steps.mirrors, ["home"]);
+
+    // A host of one's own with no github.com beside it may well be GitHub.
+    repo.git(&["remote", "remove", "origin"], NOW);
+    repo.git(&["config", "branch.main.remote", "home"], NOW);
+    repo.git(&["config", "branch.main.merge", "refs/heads/main"], NOW);
+    let plan = repo.plan(&Held::released(), None);
+    assert_eq!(find(&plan, "remote").status, Status::Pass);
 }

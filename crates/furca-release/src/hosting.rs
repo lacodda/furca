@@ -166,6 +166,14 @@ impl Place {
         })
     }
 
+    /// Whether it is on github.com: the one host that is a forge of a known
+    /// kind whatever `release.toml` calls it.
+    pub(crate) fn on_github_com(&self) -> bool {
+        self.web
+            .split_once("://")
+            .is_some_and(|(_, host)| host.eq_ignore_ascii_case("github.com"))
+    }
+
     fn api(&self) -> String {
         match self.provider {
             Provider::Github if self.web == "https://github.com" => {

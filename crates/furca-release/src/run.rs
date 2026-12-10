@@ -1,6 +1,6 @@
 //! The run: the plan carried out step by step - bump, changelog, gate,
-//! commit, push, CI, tag, publish, verify, install, deploy, record - with a
-//! checkpoint after each.
+//! commit, push, CI, tag, mirrors, publish, verify, install, deploy, record -
+//! with a checkpoint after each.
 //!
 //! Before the release commit the steps are local and cheap, and a stop
 //! there is undone rather than resumed: a red gate puts the files back as
@@ -47,7 +47,7 @@ pub const CHECKPOINT: &str = "furca-release.json";
 pub const LOCK: &str = "furca-release.lock";
 
 /// The steps of a run, in order.
-pub const STEPS: [&str; 14] = [
+pub const STEPS: [&str; 15] = [
     "plan",
     "bump",
     "changelog",
@@ -56,6 +56,7 @@ pub const STEPS: [&str; 14] = [
     "push",
     "ci",
     "tag",
+    "mirrors",
     "publish",
     "verify",
     "install",
@@ -353,6 +354,7 @@ impl Release {
             ("push", state.pushed.is_some()),
             ("ci", state.green.is_some() && state.green == state.pushed),
             ("tag", state.tagged.is_some()),
+            ("mirrors", state.published.is_some()),
             ("publish", state.published.is_some()),
             ("verify", state.verified),
             ("install", state.installed || post.install.is_none()),
@@ -503,6 +505,17 @@ impl Release {
             );
             return Ok(None);
         };
+        // Asked now, while nothing is written: a release commit on a remote
+        // whose CI cannot be read is one nobody can tag.
+        if (runner.forge)(&upstream.url, self.config.ci.provider).is_none() {
+            report.mark(
+                "plan",
+                StepStatus::Stopped,
+                self.no_forge(&upstream.remote, &upstream.url),
+                Vec::new(),
+            );
+            return Ok(None);
+        }
         let changed = self.repo.changed_paths()?;
         if !changed.is_empty() {
             report.mark(
@@ -1074,21 +1087,20 @@ impl Release {
         report: &mut Report,
         state: &mut Checkpoint,
     ) -> Result<(), Error> {
+        // By the remote's name, not through the branch checked out now: once
+        // the tag is out a resume may be made from any branch.
         let url = self
             .repo
-            .upstream()?
-            .filter(|u| u.remote == state.remote)
-            .map(|u| u.url)
+            .remotes()?
+            .into_iter()
+            .find(|remote| remote.name == state.remote)
+            .and_then(|remote| remote.push_url.or(remote.url))
             .unwrap_or_else(|| state.remote.clone());
         let Some(forge) = (runner.forge)(&url, self.config.ci.provider) else {
             report.mark(
                 "push",
                 StepStatus::Stopped,
-                format!(
-                    "`{}` ({url}) is not a repository on {} furca can read the CI of",
-                    state.remote,
-                    self.config.ci.provider.label()
-                ),
+                self.no_forge(&state.remote, &url),
                 Vec::new(),
             );
             return Ok(());
@@ -1110,6 +1122,10 @@ impl Release {
         })? {
             return Ok(());
         }
+        runner.stepping(report, "mirrors", |runner, report| {
+            self.mirrors_step(runner, report, state)?;
+            Ok(true)
+        })?;
         if !runner.stepping(report, "publish", |runner, report| {
             self.publish(runner, report, state, forge)
         })? {
@@ -1141,6 +1157,14 @@ impl Release {
         remove(&self.checkpoint_path())?;
         report.released = true;
         Ok(())
+    }
+
+    /// Why a run cannot go to `remote`: there is no CI to wait for.
+    fn no_forge(&self, remote: &str, url: &str) -> String {
+        format!(
+            "`{remote}` ({url}) is not a repository on {} furca can read the CI of",
+            self.config.ci.provider.label()
+        )
     }
 
     fn push(&self, runner: &mut Runner, report: &mut Report, state: &mut Checkpoint) -> Flow {
@@ -1398,6 +1422,102 @@ impl Release {
             Vec::new(),
         );
         Ok(true)
+    }
+
+    /// Takes the branch, as far as the tag, and the tag to the mirrors
+    /// `release.toml` names. The release is out by now, and a mirror that is
+    /// down or has gone its own way is no reason to hold it up: what could not
+    /// be pushed is said, with the command that does it.
+    fn mirrors_step(
+        &self,
+        runner: &mut Runner,
+        report: &mut Report,
+        state: &Checkpoint,
+    ) -> Result<(), Error> {
+        let Some(tagged) = &state.tagged else {
+            return Ok(());
+        };
+        let mirrors = self.mirrors()?;
+        if mirrors.is_empty() {
+            report.mark(
+                "mirrors",
+                StepStatus::Skipped,
+                if self.config.project.mirrors.is_empty() {
+                    "release.toml names no mirror".to_owned()
+                } else {
+                    format!(
+                        "this clone has no remote {}",
+                        self.config.project.mirrors.join(", ")
+                    )
+                },
+                Vec::new(),
+            );
+            return Ok(());
+        }
+        let branch = format!("refs/heads/{}", state.branch);
+        let tag = format!("refs/tags/{0}:refs/tags/{0}", state.tag);
+        let (mut done, mut behind) = (Vec::new(), Vec::new());
+        for mirror in &mirrors {
+            // A mirror that has the commit and more is ahead, not in the way.
+            let pushed = self.repo.git().remote_ref(mirror, &branch).and_then(|tip| {
+                let has =
+                    tip.is_some_and(|tip| self.repo.is_ancestor(tagged, &tip).unwrap_or(false));
+                let to_branch = format!("{tagged}:{branch}");
+                let mut refspecs = vec![tag.as_str()];
+                if !has {
+                    refspecs.push(&to_branch);
+                }
+                self.repo.git().push(mirror, &refspecs)
+            });
+            match pushed {
+                Ok(()) => done.push(mirror.clone()),
+                Err(error) => {
+                    behind.push(format!("{mirror}: {error}"));
+                    behind.push(format!(
+                        "by hand: `git push {mirror} {} {}`",
+                        state.branch, state.tag
+                    ));
+                }
+            }
+        }
+        let what = format!("{} and {}", state.branch, state.tag);
+        if !done.is_empty() {
+            runner.say("mirrors", &format!("{what} to {}", done.join(", ")));
+        }
+        if behind.is_empty() {
+            report.mark(
+                "mirrors",
+                StepStatus::Done,
+                format!("{what} to {}", done.join(", ")),
+                Vec::new(),
+            );
+        } else {
+            let summary = if done.is_empty() {
+                format!("{what} did not reach a mirror")
+            } else {
+                format!("{what} to {}, and not to every mirror", done.join(", "))
+            };
+            report.mark("mirrors", StepStatus::Skipped, summary, behind);
+        }
+        Ok(())
+    }
+
+    /// Whether everything `release.toml` says the tag puts out is out: the
+    /// version in every registry - the caller has asked - and the release page
+    /// with every file it lists. Without a `[page]` there is nothing to hold
+    /// the page to, and only the workflows can say.
+    fn is_out_whole(&self, state: &Checkpoint, forge: &dyn Forge) -> Result<bool, Error> {
+        let Some(listed) = &self.config.page else {
+            return Ok(false);
+        };
+        let page = forge.page(&state.tag).map_err(Error::Forge)?;
+        Ok(page.is_some_and(|page| {
+            !page.draft
+                && listed
+                    .names(&state.tag, &state.version)
+                    .iter()
+                    .all(|name| page.assets.contains(name))
+        }))
     }
 
     fn publish(

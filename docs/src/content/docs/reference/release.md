@@ -15,8 +15,8 @@ next release is, what stands in its way and what a run would do. It changes
 nothing: no file, no tag, no commit.
 
 `run` makes the same plan and carries it out - bump, changelog, gate, commit,
-push, CI, tag, publish, verify, install, deploy, notes, record - and stops at the
-first step that is not green. `resume` carries on a run that stopped after
+push, CI, tag, mirrors, publish, verify, install, deploy, notes, record - and
+stops at the first step that is not green. `resume` carries on a run that stopped after
 its commit. See [Run](#run) below.
 
 `verify` checks the shop windows of a release that went out - its page and
@@ -42,6 +42,7 @@ stage v0.3.0 "Release engine: plan"
                         crates.io `furca-core`: 0.2.0
                         crates.io `furca-release` is not published yet: the first publish is by hand, and only then can a tag publish it
                         crates.io `furca`: 0.2.0
+  pass  remote        main follows origin on GitHub
   pass  trigger       pushing v0.3.0 starts publish.yml
   pass  installers    2 installers ask for 3 targets the release page carries
   pass  record        stage v0.3.0 "Release engine: plan"
@@ -106,6 +107,7 @@ followed: the release takes the next free number.
 | `texts` | A text names a stale version of the product - see below. |
 | `changelog` | The changelog already has a section for the new number while the manifests still carry the old one - the run would write it twice. Once the manifests carry the new number, the section is the release's own. A missing section for the last release is a warning. |
 | `registries` | A registry could not be asked, so the number is not proven free. A package no registry has seen is a warning: the first publish is by hand, and only then can a tag publish it. |
+| `remote` | The branch follows a remote that is not on `ci.provider`, while another one is: the run would push to a mirror and wait for a CI it does not have. The plan names the command that has the branch follow the forge. A branch that follows nothing, or an address furca cannot read a forge from, is a warning here and a stop in a run. |
 | `trigger` | Pushing the tag would not start `ci.publish`: its tag filter leaves the tag out, it starts on pushed branches only, or it cannot be read. A held trigger - no push event at all - is a warning, and the bump puts it back (see below). |
 | `installers` | `tools/install.ps1` or `tools/install.sh` asks for a target - `x86_64-unknown-linux-musl`, or the tail of one built from a variable - that no file of `[page] assets` is built for. An installer whose targets cannot be read, or `[page]` missing, is a warning. An installer for a system the page has no file for is not looked for, and one that is there only to say so is no warning. |
 | `record` | Never fails. A warning when there is no stage to read. |
@@ -202,6 +204,7 @@ $ furca release run
   ci         ci.yml running
   ci         ci.yml passed
   tag        v0.4.0 on 4c3ea3f
+  mirrors    main and v0.4.0 to backup
   publish    publish.yml running, release.yml running
   publish    publish.yml passed, release.yml passed
   publish    0.4.0 is in crates.io; the release page has 6 files
@@ -225,7 +228,7 @@ standard output at the end. Lists are shortened here.
 
 | Step | What it does | It stops when |
 | --- | --- | --- |
-| `plan` | Makes the plan. The branch must follow a remote, the working tree must be clean, and the remote must have nothing the branch lacks. | A check fails. |
+| `plan` | Makes the plan. The branch must follow a remote whose CI furca can read, the working tree must be clean, and the remote must have nothing the branch lacks. | A check fails. |
 | `bump` | Rewrites every place in `steps.bump` and nothing else, keeping each file's formatting: comments, key order, line endings. A Cargo workspace's tracked `Cargo.lock` is bumped with it, so a build does not change it later. A held tag trigger is put back. Then runs `bump.after` from the root, as the gate runs its commands, and takes the tracked files they changed into the release's edits: they go into the release commit, or back with the rest. | A file no longer says what the plan saw, or a command after the bump fails or makes a file git does not track. |
 | `changelog` | Renders the release's section with [git-cliff](https://git-cliff.org/) from the repository's `cliff.toml` (git-cliff's default without one) and puts it under the changelog's header. Everything already in the file stays byte for byte. | - |
 | `gate` | Runs `gate.commands` one by one from the root, through `cmd /C` on Windows and `sh -c` elsewhere, their output on the terminal. | A command fails, or the gate changed a tracked file: a gate checks, it does not edit. |
@@ -233,6 +236,7 @@ standard output at the end. Lists are shortened here.
 | `push` | Pushes the branch to its remote. | The remote moved on. |
 | `ci` | Waits for `ci.workflow` on the pushed commit, as [push --wait-ci](/furca/reference/push/) does. | It fails, is skipped, never starts, or is still running after two hours. |
 | `tag` | Makes the annotated tag on the green commit and pushes it. Every package must already be in its registry: a tag cannot create one. | A package was never published, or the tag already names another commit, here or on the remote. |
+| `mirrors` | Pushes the branch, as far as the tag, and the tag to each remote `project.mirrors` names. Skipped without one, or in a clone that has none of them. | Never: the release is out, and a mirror that is down or has moved on is said, with the command that pushes to it. |
 | `publish` | Waits for the workflows the tag starts, `ci.publish` among them, then for each registry to hold the version. A release with no packages waits for `ci.publish` all the same: it is what puts the release page out. | A workflow fails, or a registry still lacks the version ten minutes after. |
 | `verify` | Checks the shop windows of the tag, as [`verify`](#verify) does: the page and its files, the registries, the links. | Any of them fails. |
 | `install` | With `[post.install]`: runs `tools/install.ps1` (Windows) or `tools/install.sh` with `{APP}_VERSION` pinned to the tag, then proves it - see [The install proof](#the-install-proof). Windows PowerShell is started without the `PSModulePath` of the terminal, so a run from PowerShell 7 does not hand it modules it cannot load. Skipped without it. | The installer fails, or the proof does. |
@@ -331,7 +335,7 @@ The window runs the same engine: see [Releasing](/furca/guides/the-window/#relea
 | Field | Meaning |
 | --- | --- |
 | `released` | `true` once the release is tagged, published, in every shop window, installed and deployed where `release.toml` asks, and recorded. |
-| `steps[].name` | `plan`, `bump`, `changelog`, `gate`, `commit`, `push`, `ci`, `tag`, `publish`, `verify`, `install`, `deploy`, `notes`, `record`, always in this order. |
+| `steps[].name` | `plan`, `bump`, `changelog`, `gate`, `commit`, `push`, `ci`, `tag`, `mirrors`, `publish`, `verify`, `install`, `deploy`, `notes`, `record`, always in this order. |
 | `steps[].status` | `done`; `skipped` - nothing to do, or done before a resume; `stopped` - the run stopped here; `ahead` - not reached. |
 | `steps[].details` | For `verify` and `install`, one line per check: `pass build: ...`, its details indented under it. |
 | `registries` | The registries that hold the version. |
@@ -452,6 +456,7 @@ reported at once; an unknown key is a problem, not something to ignore.
 | `project.changelog` | The changelog the release adds a section to, under its header. |
 | `project.manifests` | Every file that carries the version: a `Cargo.toml` (a package, or a workspace root that brings in its members) or a JSON file with a top-level `"version"`. |
 | `project.as_written` | Files, or directories ending in `/`, whose versions are left as written. The changelog always is. |
+| `project.mirrors` | The other remotes the release goes to, by the names `git remote` gives them: the branch and the tag, once the tag is out. Names only - the addresses stay in each clone's own configuration, and a clone without such a remote pushes nothing there. |
 | `bump.after` | Shell commands run from the root once the new number is written and before the gate, in order: what only the new version can make, such as a fixture its own binary writes. The tracked files they change are committed with the bump. A file they make that git does not track stops the run - nothing would commit it - so commit it once by hand first. |
 | `gate.commands` | Shell commands run from the root, in order; the first to fail stops the release before anything is committed. Keep it to what takes seconds: what needs a build is CI's, and the `ci` step waits for it before the tag. |
 | `ci.provider` | `github` or `forgejo`. |
@@ -499,6 +504,7 @@ $ furca release plan --json
     "commit": "chore(release): v0.3.0",
     "ci": { "provider": "github", "workflow": "ci.yml", "publish": "publish.yml" },
     "tag": "v0.3.0",
+    "mirrors": [],
     "publish": [
       { "registry": "crates", "name": "furca-release", "latest": null, "first": true }
     ],
@@ -521,10 +527,11 @@ Lists are shortened here to one entry each.
 | `proposed.bump` | `patch`, `minor` or `major` from `released`; `null` for a first release. |
 | `stage` | The stage the record says is being built; `null` without a record. |
 | `changes` | Commits since the last release tag, newest first. `kind` is `null` for a message outside the convention. |
-| `checks[].name` | `number`, `commits`, `stack`, `manifests`, `readme`, `descriptions`, `texts`, `changelog`, `registries`, `trigger`, `installers`, `record` - stable identifiers. |
+| `checks[].name` | `number`, `commits`, `stack`, `manifests`, `readme`, `descriptions`, `texts`, `changelog`, `registries`, `remote`, `trigger`, `installers`, `record` - stable identifiers. |
 | `checks[].status` | `pass`, `warn`, `fail`, or `skip` for a source that was not asked. |
 | `steps.bump` | Every edit the bump makes: a manifest key, or a line of a text. |
 | `steps.after_bump` | The commands `bump.after` runs once the new number is written. |
+| `steps.mirrors` | The remotes of `project.mirrors` this clone has. |
 | `steps.publish[].first` | `true` when the registry has never seen the package. |
 | `steps.verify` | What the `verify` step looks at. |
 | `steps.post` | `install` and `deploy` as `release.toml` has them; `null` for one it does not ask for. |
