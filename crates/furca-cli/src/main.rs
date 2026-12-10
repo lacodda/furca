@@ -15,6 +15,7 @@ mod reach;
 mod rebase;
 mod refs;
 mod show;
+mod worktrees;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -148,6 +149,36 @@ enum Command {
     Tag {
         #[command(subcommand)]
         command: Option<TagCommand>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// List the worktrees, or check a branch out in a new one, or remove one.
+    #[command(args_conflicts_with_subcommands = true)]
+    Worktree {
+        #[command(subcommand)]
+        command: Option<WorktreeCommand>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Begin work in a worktree of its own: on a branch, made if it is not there, or on the branch of a rigger task card.
+    Start {
+        #[command(flatten)]
+        common: Common,
+        /// The branch, or the card's key. Left out, the open task cards are listed.
+        #[arg(value_name = "BRANCH|CARD")]
+        name: Option<String>,
+        /// Where a new branch starts: a branch, a tag, a commit. Defaults to the main branch, as the remote has it when the one here is behind.
+        #[arg(long, value_name = "REVISION", requires = "name")]
+        from: Option<String>,
+        /// Where the worktree goes. Defaults to a directory named after the branch, in the one beside the repository that holds its worktrees.
+        #[arg(long, value_name = "PATH", requires = "name")]
+        path: Option<PathBuf>,
+    },
+    /// Show where each submodule is against the commit recorded for it, or update them.
+    #[command(args_conflicts_with_subcommands = true)]
+    Submodule {
+        #[command(subcommand)]
+        command: Option<SubmoduleCommand>,
         #[command(flatten)]
         common: Common,
     },
@@ -437,6 +468,51 @@ enum BranchCommand {
 }
 
 #[derive(Subcommand)]
+enum WorktreeCommand {
+    /// Check a branch out in a new worktree: one here, one a remote has, or a new one with --from.
+    Add {
+        #[command(flatten)]
+        common: Common,
+        #[arg(required_unless_present = "detach")]
+        branch: Option<String>,
+        /// Where it goes. Defaults to a directory named after the branch, in the one beside the repository that holds its worktrees.
+        path: Option<PathBuf>,
+        /// Make the branch, starting at this branch, tag or commit.
+        #[arg(long, value_name = "REVISION", conflicts_with = "detach")]
+        from: Option<String>,
+        /// Check this commit, tag or branch tip out on no branch instead; what comes first is then the path.
+        #[arg(long, value_name = "REVISION", conflicts_with = "path")]
+        detach: Option<String>,
+    },
+    /// Remove a worktree: its directory and everything in it. The branch stays. One holding what is nowhere else is refused unless --force.
+    Remove {
+        #[command(flatten)]
+        common: Common,
+        /// Its path, the branch checked out in it, or its directory's name.
+        #[arg(value_name = "WORKTREE")]
+        name: String,
+        /// Remove it even though changes, commits on no branch or submodules go with it.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SubmoduleCommand {
+    /// Check out the commit recorded for each submodule, cloning the ones that are not here yet.
+    Update {
+        #[command(flatten)]
+        common: Common,
+        /// The submodules, by their paths. Defaults to every one.
+        #[arg(value_name = "PATH")]
+        paths: Vec<String>,
+        /// Update one even though commits made in it on no branch are left behind.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum TagCommand {
     /// Make a tag: an annotated one with a message, a plain one without.
     Create {
@@ -655,6 +731,14 @@ fn run(command: Command) -> Result<Answer, String> {
             detach,
         } => refs::checkout(&common, branch, detach),
         Command::Tag { command, common } => refs::tag(command, &common),
+        Command::Worktree { command, common } => worktrees::worktree(command, &common),
+        Command::Start {
+            common,
+            name,
+            from,
+            path,
+        } => worktrees::start(&common, name.as_deref(), from.as_deref(), path.as_deref()),
+        Command::Submodule { command, common } => worktrees::submodule(command, &common),
         Command::Merge {
             common,
             name,

@@ -138,7 +138,7 @@ impl Repository {
 
     /// Tracked paths that differ from `HEAD`, and untracked entries, counted
     /// as `git status` lists them. A bare repository has neither.
-    fn uncommitted(&self) -> Result<(usize, usize), Error> {
+    pub(crate) fn uncommitted(&self) -> Result<(usize, usize), Error> {
         if self.workdir().is_none() {
             return Ok((0, 0));
         }

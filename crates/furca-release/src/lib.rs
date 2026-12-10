@@ -39,6 +39,7 @@ mod plan;
 mod record;
 mod registry;
 mod run;
+mod tasks;
 mod texts;
 mod verify;
 mod version;
@@ -60,6 +61,7 @@ pub use registry::{Http, Registries};
 pub use run::{
     CHECKPOINT, ForgeFor, LOCK, Report, Runner, STEPS, Step, StepStatus, Told, UnderWay, running,
 };
+pub use tasks::Task;
 pub use texts::Mention;
 pub use verify::{Shops, Verified, Web};
 pub use version::Bump;

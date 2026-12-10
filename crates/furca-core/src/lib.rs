@@ -99,6 +99,7 @@ pub use stage::Picked;
 pub use standing::{NearestTag, Operation, Standing, Tracking};
 pub use stash::Stash;
 pub use status::{ConflictKind, Conflicted, Refreshed, Status, StatusCache};
-pub use submodule::Submodule;
+pub use submodule::{Submodule, SubmoduleMoved, SubmoduleState};
 #[cfg(feature = "watch")]
 pub use watch::{Batch, Watcher};
+pub use worktree::{Started, Worktree, WorktreeLosses};

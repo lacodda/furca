@@ -54,6 +54,8 @@ pub enum Error {
     Status(#[source] Source),
     #[error("could not read the submodules: {0}")]
     Submodules(#[source] Source),
+    #[error("could not read the worktrees: {0}")]
+    Worktrees(#[source] Source),
     #[error("could not watch the working tree: {0}")]
     Watch(#[source] Source),
     #[error("could not write {path}: {source}")]
@@ -107,6 +109,35 @@ pub enum Error {
     /// names - no other branch, remote-tracking branch or tag, nor `HEAD`.
     #[error("{branch} holds {}", only_it_holds(*commits))]
     Unmerged { branch: String, commits: usize },
+    /// What was asked of a worktree or a submodule has no answer as they
+    /// stand: one that is not here, the main worktree asked to go, one that
+    /// is locked.
+    #[error("{0}")]
+    Worktree(String),
+    /// Removing the worktree at `path` would lose what is nowhere else.
+    #[error(
+        "{path} holds {}: removing it anyway loses that",
+        in_a_worktree(losses)
+    )]
+    Unkept {
+        path: String,
+        losses: crate::worktree::WorktreeLosses,
+    },
+    /// The directory of a worktree could not be moved out of the way, which
+    /// is how it goes whole or not at all: on Windows, something is running
+    /// in it or has a file of it open. Nothing was removed.
+    #[error(
+        "{path} is in use, and nothing was removed: close the terminals and programs working in it ({source})"
+    )]
+    InUse {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// Updating the submodule at `path` would leave `commits` commits, made
+    /// in it on no branch, that nothing else names.
+    #[error("{path} holds {}", on_no_branch(*commits))]
+    Adrift { path: String, commits: usize },
     /// An operation is halfway here - a merge, a rebase, a cherry-pick -
     /// and another cannot begin until it is continued or aborted.
     #[error("{} is halfway here: continue or abort it first", operation.words())]
@@ -143,6 +174,44 @@ fn only_it_holds(commits: usize) -> String {
         "1 commit that no other branch or tag has: deleting it anyway loses it".to_owned()
     } else {
         format!("{commits} commits that no other branch or tag has: deleting it anyway loses them")
+    }
+}
+
+/// What only a worktree holds, as [`Error::Unkept`] says it.
+fn in_a_worktree(losses: &crate::worktree::WorktreeLosses) -> String {
+    [
+        (
+            losses.changes,
+            "change that is not committed",
+            "changes that are not committed",
+        ),
+        (
+            losses.commits,
+            "commit on no branch",
+            "commits on no branch",
+        ),
+        (
+            losses.submodules,
+            "submodule checked out, its own repository with it",
+            "submodules checked out, their own repositories with them",
+        ),
+    ]
+    .into_iter()
+    .filter(|(count, ..)| *count > 0)
+    .map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }))
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
+/// What a submodule alone holds, as [`Error::Adrift`] says it.
+fn on_no_branch(commits: usize) -> String {
+    if commits == 1 {
+        "1 commit made on no branch: updating it anyway leaves that behind, so give it a branch first"
+            .to_owned()
+    } else {
+        format!(
+            "{commits} commits made on no branch: updating it anyway leaves them behind, so give them a branch first"
+        )
     }
 }
 

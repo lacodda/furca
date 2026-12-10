@@ -133,10 +133,30 @@ impl Repository {
         let Some(tip) = self.peeled_commit(&format!("refs/heads/{name}"))? else {
             return Err(Error::Ref(format!("there is no branch {name} here")));
         };
+        self.only_from(tip, Some(full.as_ref()), None)
+    }
+
+    /// How many commits only a `HEAD` on no branch at `commit` holds - a
+    /// linked worktree's, a submodule's: what no branch, remote-tracking
+    /// branch or tag reaches, nor this repository's own `HEAD` when it is
+    /// elsewhere, nor `kept`.
+    pub(crate) fn only_at(&self, commit: &str, kept: Option<&str>) -> Result<usize, Error> {
+        let tip = self.resolve(commit)?;
+        self.only_from(tip, None, kept.and_then(|kept| self.resolve(kept).ok()))
+    }
+
+    /// The commits `tip` reaches that no ref but `except` does, nor `HEAD`
+    /// unless it is what is asked about, nor `kept`.
+    fn only_from(
+        &self,
+        tip: gix::ObjectId,
+        except: Option<&gix::refs::FullNameRef>,
+        kept: Option<gix::ObjectId>,
+    ) -> Result<usize, Error> {
         let platform = self.inner.references().map_err(wrap(Error::References))?;
         let packed = self.packed_refs()?;
         let packed = packed.as_ref().map(|buffer| &***buffer);
-        let mut others = Vec::new();
+        let mut others: Vec<gix::ObjectId> = kept.into_iter().collect();
         let kinds = [
             platform.local_branches(),
             platform.remote_branches(),
@@ -145,7 +165,7 @@ impl Repository {
         for iter in kinds {
             for reference in iter.map_err(wrap(Error::References))? {
                 let mut reference = reference.map_err(wrap(Error::References))?;
-                if reference.name() == full.as_ref() {
+                if Some(reference.name()) == except {
                     continue;
                 }
                 if let Ok(id) = reference.peel_to_id_packed(packed)
@@ -156,9 +176,11 @@ impl Repository {
             }
         }
         let head = self.inner.head().map_err(wrap(Error::Head))?;
-        if head.referent_name() != Some(full.as_ref())
-            && let Some(id) = head.id()
-        {
+        let asked_about = match except {
+            Some(branch) => head.referent_name() == Some(branch),
+            None => head.is_detached() && head.id().is_some_and(|id| id == tip),
+        };
+        if !asked_about && let Some(id) = head.id() {
             others.push(id.detach());
         }
         self.count(vec![tip], others)

@@ -14,13 +14,15 @@
 //! `remotes`, and how far such a run has got is read as it runs (`progress`).
 //! Checking out, and making, moving and deleting branches and tags, is in
 //! `refs`; merging, picking and reverting, and the operations they leave
-//! halfway, in `operation`; rebasing, squashing and absorbing in `rebase`.
+//! halfway, in `operation`; rebasing, squashing and absorbing in `rebase`;
+//! worktrees and submodules in `worktrees`.
 
 mod operation;
 mod progress;
 mod rebase;
 mod refs;
 mod remotes;
+mod worktrees;
 
 pub use progress::Progress;
 

@@ -8,7 +8,8 @@
 //! run writes nothing, and both say so.
 //!
 //! The record also keeps the list of the owner's projects, which is where
-//! `furca line` finds the repositories to read when it is named none.
+//! `furca line` finds the repositories to read when it is named none, and the
+//! task cards `furca start` begins work on (`tasks`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -199,7 +200,7 @@ fn stage_version(text: &str) -> Option<Version> {
     }
 }
 
-fn rigger(args: &[&str]) -> Result<serde_json::Value, String> {
+pub(crate) fn rigger(args: &[&str]) -> Result<serde_json::Value, String> {
     let mut command = Command::new("rigger");
     command.args(args);
     no_window(&mut command);
@@ -229,7 +230,7 @@ fn rigger(args: &[&str]) -> Result<serde_json::Value, String> {
 /// Whether two paths name the same directory, compared after the file
 /// system resolves them - never as text, which differs in case and
 /// separators on Windows.
-fn same_place(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_place(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,

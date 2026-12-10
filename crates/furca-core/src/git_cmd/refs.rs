@@ -198,7 +198,7 @@ impl Git<'_> {
 /// What git is told to start a branch at: a remote-tracking branch by its
 /// full name, so a tag or a local branch of the same short name - which git
 /// would take first - does not stand in for it.
-fn start_point(from: &str, remote: bool) -> String {
+pub(super) fn start_point(from: &str, remote: bool) -> String {
     if remote {
         format!("refs/remotes/{from}")
     } else {

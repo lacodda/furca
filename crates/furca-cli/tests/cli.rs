@@ -1295,3 +1295,185 @@ fn a_rebase_onto_a_branch_stops_at_a_conflict_and_is_aborted() {
         format!("Aborted: main is at {}, as it was.", &main[..7])
     );
 }
+
+/// A repository called `app` in a temp directory of its own, so the worktrees
+/// beside it are in there too.
+fn app_with(commits: &[&str]) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let app = dir.path().join("app");
+    std::fs::create_dir(&app).expect("a folder");
+    git(&app, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(
+        app.join(".git/info/exclude"),
+        ".no-config
+",
+    )
+    .expect("exclude");
+    for message in commits {
+        git(&app, &["commit", "--quiet", "--allow-empty", "-m", message]);
+    }
+    (dir, app)
+}
+
+#[test]
+fn worktrees_are_added_listed_and_removed() {
+    let (dir, app) = app_with(&["first"]);
+    let beside = dir.path().join("app.worktrees");
+
+    let mistyped = furca(&app, &["worktree", "add", "topc"]);
+    assert_eq!(mistyped.status.code(), Some(2));
+    assert!(
+        refusal(&mistyped).contains("there is no branch topc here or on a remote: --from main"),
+        "{}",
+        refusal(&mistyped)
+    );
+
+    let text = stdout(&furca(
+        &app,
+        &["worktree", "add", "feature/x", "--from", "main"],
+    ));
+    assert!(text.starts_with("Checked out feature/x in "), "{text}");
+    assert!(beside.join("feature-x").join(".git").exists());
+
+    // On no branch, at a path of its own.
+    let old = dir.path().join("old");
+    let made = json(&furca(
+        &app,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            "main",
+            old.to_str().expect("utf-8"),
+            "--json",
+        ],
+    ));
+    assert!(made["branch"].is_null(), "{made}");
+    assert!(old.join(".git").exists());
+
+    let list = json(&furca(&app, &["worktree", "--json"]));
+    let list = list.as_array().expect("a list");
+    assert_eq!(list.len(), 3);
+    assert_eq!(
+        (&list[0]["main"], &list[0]["current"]),
+        (&true.into(), &true.into())
+    );
+    let text = stdout(&furca(&app, &["worktree"]));
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].starts_with("* "), "{text}");
+    assert!(lines[0].ends_with("main worktree"), "{text}");
+    assert!(lines[1].contains(" feature/x  "), "{text}");
+    assert!(lines[2].contains(" (no branch)  "), "{text}");
+
+    let linked = beside.join("feature-x");
+    std::fs::write(
+        linked.join("notes.txt"),
+        "mine
+",
+    )
+    .expect("write");
+    let refused = furca(&app, &["worktree", "remove", "feature/x"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(
+        refusal(&refused).contains("holds 1 change that is not committed"),
+        "{}",
+        refusal(&refused)
+    );
+    let text = stdout(&furca(
+        &app,
+        &["worktree", "remove", "feature/x", "--force"],
+    ));
+    assert!(text.contains("The branch feature/x stays."), "{text}");
+    assert!(!beside.exists());
+    stdout(&furca(&app, &["worktree", "remove", "old"]));
+    assert!(!old.exists());
+}
+
+#[test]
+fn start_begins_a_branch_in_a_worktree_once() {
+    let (dir, app) = app_with(&["first"]);
+    let text = stdout(&furca(&app, &["start", "fix/the-footer"]));
+    assert!(
+        text.starts_with("Started fix/the-footer from main, in "),
+        "{text}"
+    );
+    let linked = dir.path().join("app.worktrees").join("fix-the-footer");
+    assert!(linked.join(".git").exists());
+
+    // Asked again, and from inside it: it is there already.
+    let again = json(&furca(&linked, &["start", "fix/the-footer", "--json"]));
+    assert_eq!(again["made"], false);
+    assert_eq!(again["branch"], "fix/the-footer");
+    assert_eq!(again["worktree"]["current"], true);
+    assert!(again["from"].is_null());
+    assert!(again["task"].is_null());
+
+    // A branch that is here starts where it is.
+    git(&app, &["branch", "here"]);
+    let refused = refusal(&furca(&app, &["start", "here", "--from", "main"]));
+    assert!(
+        refused.contains("there is a branch here already"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn submodules_say_where_they_are() {
+    let (dir, app) = app_with(&["first"]);
+    assert_eq!(
+        stdout(&furca(&app, &["submodule"])),
+        "No submodules
+"
+    );
+
+    let lib = dir.path().join("lib");
+    std::fs::create_dir(&lib).expect("a folder");
+    git(&lib, &["init", "--quiet", "--initial-branch=main"]);
+    git(&lib, &["commit", "--quiet", "--allow-empty", "-m", "lib"]);
+    let from = lib.to_str().expect("utf-8").replace('\\', "/");
+    git(
+        &app,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--quiet",
+            &from,
+            "libs/core",
+        ],
+    );
+    let pinned = rev(&lib, "HEAD");
+    let text = stdout(&furca(&app, &["submodule"]));
+    assert_eq!(
+        text,
+        format!(
+            "libs/core  main at {}
+",
+            &pinned[..7]
+        )
+    );
+
+    let inside = app.join("libs/core");
+    git(
+        &inside,
+        &["commit", "--quiet", "--allow-empty", "-m", "ours"],
+    );
+    let value = json(&furca(&app, &["submodule", "--json"]));
+    assert_eq!(value[0]["path"], "libs/core");
+    assert_eq!(value[0]["recorded"], pinned);
+    assert_eq!(value[0]["ahead"], 1);
+    assert_eq!(value[0]["adrift"], 0);
+
+    let text = stdout(&furca(&app, &["submodule", "update", "libs/core"]));
+    assert!(
+        text.starts_with("libs/core  ") && text.trim_end().ends_with(&pinned[..7]),
+        "{text}"
+    );
+    let text = stdout(&furca(&app, &["submodule", "update"]));
+    assert_eq!(
+        text,
+        "Every submodule is at the commit recorded for it
+"
+    );
+}

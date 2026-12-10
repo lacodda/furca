@@ -42,7 +42,8 @@ pub struct Batch {
     pub paths: Vec<String>,
     /// The index was written: something was staged, committed, checked out.
     pub index: bool,
-    /// `HEAD`, a ref or an operation under way moved.
+    /// `HEAD`, a ref or an operation under way moved, or a worktree came,
+    /// went or checked out something else.
     pub refs: bool,
     /// Something may have been missed, or the configuration changed: read
     /// everything again.
@@ -135,7 +136,7 @@ fn poisoned() -> Error {
 
 /// The folders of a git directory that can say anything `git_place` listens
 /// for, besides the directory itself: not its thousands of object folders.
-const GIT_FOLDERS: [&str; 4] = ["refs", "info", "rebase-merge", "rebase-apply"];
+const GIT_FOLDERS: [&str; 5] = ["refs", "info", "rebase-merge", "rebase-apply", "worktrees"];
 
 /// The folders worth a watch of their own: every folder of the working tree but
 /// what git ignores and does not track, and of the git directories what can say
@@ -350,10 +351,11 @@ impl Places {
     }
 
     /// The folders to watch: the working tree, and the git directories that
-    /// are not inside it - a linked worktree's are elsewhere.
+    /// are not inside it - a linked worktree's are elsewhere, its own one
+    /// inside the one it shares.
     fn roots(&self) -> Vec<&Path> {
         let mut roots: Vec<&Path> = self.workdir.iter().map(PathBuf::as_path).collect();
-        for dir in [&self.git_dir, &self.common_dir] {
+        for dir in [&self.common_dir, &self.git_dir] {
             if !roots.iter().any(|root| dir.starts_with(root)) {
                 roots.push(dir);
             }
@@ -362,10 +364,15 @@ impl Places {
     }
 
     fn place(&self, path: &Path) -> Place {
-        for dir in [&self.git_dir, &self.common_dir] {
-            if let Ok(inside) = path.strip_prefix(dir) {
-                return git_place(inside);
-            }
+        if let Ok(inside) = path.strip_prefix(&self.git_dir) {
+            return git_place(inside);
+        }
+        // What a linked worktree shares. The index there is the main one's.
+        if let Ok(inside) = path.strip_prefix(&self.common_dir) {
+            return match git_place(inside) {
+                Place::Index => Place::Nothing,
+                place => place,
+            };
         }
         match self.workdir.as_ref().map(|root| path.strip_prefix(root)) {
             Some(Ok(inside)) => working_tree_place(inside),
@@ -399,6 +406,12 @@ fn git_place(inside: &Path) -> Place {
         // Both read when a status starts: `core.excludesFile`, what to show.
         "config" if inside == "config" => Place::Everything,
         "info" if inside == "info/exclude" => Place::Everything,
+        // Another worktree's: what is checked out where, and what is locked.
+        // Its index and its logs are its own business.
+        "worktrees" => match inside.split('/').nth(2) {
+            None | Some("HEAD" | "gitdir" | "locked") => Place::Refs,
+            Some(_) => Place::Nothing,
+        },
         _ => Place::Nothing,
     }
 }
@@ -740,6 +753,44 @@ mod tests {
         hear_of(&batches, "src/moved/a.txt");
     }
 
+    /// A linked worktree's git directory is inside the one it shares: one
+    /// watch hears both, and tells its own index from the main one's.
+    #[test]
+    fn a_linked_worktree_hears_what_it_shares_once() {
+        let (dir, root) = sample();
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .expect("git runs");
+            assert!(done.status.success(), "{args:?}: {done:?}");
+        };
+        git(&["commit", "--quiet", "--no-verify", "-m", "one"]);
+        let linked = dir.path().join("linked");
+        git(&[
+            "worktree",
+            "add",
+            "-b",
+            "topic",
+            linked.to_str().expect("utf-8"),
+        ]);
+        let places = Places::of(&Repository::at(&linked).expect("opens")).expect("places");
+        let common = root.join(".git");
+        assert_eq!(
+            places.roots(),
+            [places.workdir.as_deref().expect("a tree"), common.as_path()]
+        );
+        assert_eq!(
+            places.place(&common.join("worktrees/linked/index")),
+            Place::Index
+        );
+        assert_eq!(places.place(&common.join("index")), Place::Nothing);
+        assert_eq!(places.place(&common.join("refs/heads/main")), Place::Refs);
+        assert_eq!(places.place(&common.join("HEAD")), Place::Refs);
+    }
+
     #[test]
     fn a_save_in_several_steps_is_one_batch() {
         let start = Instant::now();
@@ -823,6 +874,11 @@ mod tests {
         assert_eq!(place("info/refs"), Place::Nothing);
         assert_eq!(place("objects/ab/cdef"), Place::Nothing);
         assert_eq!(place("logs/HEAD"), Place::Nothing);
+        assert_eq!(place("worktrees/topic"), Place::Refs);
+        assert_eq!(place("worktrees/topic/HEAD"), Place::Refs);
+        assert_eq!(place("worktrees/topic/locked"), Place::Refs);
+        assert_eq!(place("worktrees/topic/index"), Place::Nothing);
+        assert_eq!(place("worktrees/topic/logs/HEAD"), Place::Nothing);
         assert_eq!(place("COMMIT_EDITMSG"), Place::Nothing);
         assert_eq!(place(""), Place::Nothing);
     }
