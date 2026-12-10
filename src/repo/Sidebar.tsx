@@ -68,7 +68,7 @@ export function Sidebar({ path, onJump }: { path: string; onJump?: (commit: stri
       <RowMenu path={path} data={read.value}>
         <TreeView
           label={t('column.label')}
-          nodes={sections(read.value, t)}
+          nodes={named(sections(read.value, t))}
           open={open}
           onOpenChange={(next) => {
             openByRepository.set(path, next)
@@ -87,14 +87,30 @@ export function Sidebar({ path, onJump }: { path: string; onJump?: (commit: stri
   )
 }
 
+/** The nodes with each one's id written on its words, which is how a menu
+ * learns what it was asked for over. The id the tree gives a row's element is
+ * the tree's own, and has changed under this column once. */
+function named(nodes: TreeNode[]): TreeNode[] {
+  return nodes.map((node) => ({
+    ...node,
+    label: (
+      <span data-row={node.id} className="contents">
+        {node.label}
+      </span>
+    ),
+    children: node.children && named(node.children),
+  }))
+}
+
 /** The row of the column a context menu was asked for over: the one under the
  * pointer, or - from the keyboard, where the event comes from the tree itself
  * - the one the tree's cursor is on. */
 function rowOf(target: EventTarget | null): string | null {
   if (!(target instanceof Element)) return null
-  const row = target.closest('[role=treeitem]') ?? (target.matches('[role=tree]') ? target : target.closest('[role=tree]'))
-  const id = row?.getAttribute('role') === 'tree' ? row.getAttribute('aria-activedescendant') : row?.id
-  return id?.startsWith('tree-') ? id.slice('tree-'.length) : null
+  const under = target.closest('[role=treeitem]')
+  const cursor = under === null ? target.closest('[role=tree]')?.getAttribute('aria-activedescendant') : null
+  const row = under ?? (cursor == null ? null : document.getElementById(cursor))
+  return row?.querySelector<HTMLElement>('[data-row]')?.dataset.row ?? null
 }
 
 /** Every remote the column shows: the configured ones, and any a
