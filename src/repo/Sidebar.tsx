@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Archive, Box, Boxes, Folder, GitBranch, Globe, Tag as TagIcon } from 'lucide-react'
+import { Archive, Box, Boxes, Folder, FolderGit2, GitBranch, Globe, Layers, Tag as TagIcon } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import {
   ContextMenu,
@@ -16,12 +16,16 @@ import type { TreeNode } from '@/components/ui/tree-rows'
 import type { Branch } from '@/lib/generated/Branch'
 import type { RemoteBranch } from '@/lib/generated/RemoteBranch'
 import type { Sidebar as SidebarData } from '@/lib/generated/Sidebar'
+import type { Worktree } from '@/lib/generated/Worktree'
 import { columnRow, commitOfColumnRow, type ColumnRow } from '@/lib/graph-labels'
 import { aheadBehind, byVersionDescending, nameTree, short, type NameNode } from '@/lib/names'
-import { checkoutBranch, checkoutCommit, fetchFrom, pruneRemote, pushTag, unfollow, useReach } from '@/lib/remote'
+import { checkoutBranch, checkoutCommit, fetchFrom, pruneRemote, pushTag, startOn, unfollow, useReach } from '@/lib/remote'
 import { useHalfway, useSidebar } from '@/lib/repos'
+import { openInTab } from '@/lib/tabs'
+import { behind, directory, elsewhere, fixed, listed, worktreeName } from '@/lib/worktrees'
 import { cn } from 'dowel-ui'
-import { RefDialogs, type Asking } from './Refs'
+import { CheckOutItem, RefDialogs, type Asking } from './Refs'
+import { bringSubmodules } from './Worktrees'
 
 /** The sections open when a repository is first shown: what a person looks
  * at most. Tags and stashes can be hundreds of rows, and open on asking. */
@@ -32,9 +36,10 @@ const FIRST_OPEN = ['branches', 'remotes']
 const openByRepository = new Map<string, Set<string>>()
 
 /**
- * The left column: Branches, Remotes, Tags, Stashes and Submodules, as Fork
- * lays them out - one tree with one tab stop, arrows to move. Choosing a
- * branch, a tag or a stash entry takes the graph to its commit (`onJump`).
+ * The left column: Branches, Remotes, Tags, Stashes, Worktrees and Submodules,
+ * as Fork lays them out - one tree with one tab stop, arrows to move. Choosing
+ * a branch, a tag, a stash entry or a worktree takes the graph to its commit
+ * (`onJump`).
  * The counts beside a branch are how far it is from its upstream, as of the
  * last fetch.
  */
@@ -124,12 +129,14 @@ function remoteNamesOf(data: SidebarData): string[] {
 function hasMenu(row: ColumnRow, data: SidebarData): boolean {
   switch (row.kind) {
     case 'section':
-      return row.section === 'branches' || row.section === 'remotes' || row.section === 'tags'
+      return row.section !== 'stashes' && (row.section !== 'submodules' || data.submodules.length > 0)
     case 'remote':
       return data.remotes.some((remote) => remote.name === row.remote)
     case 'branch':
     case 'remote-branch':
     case 'tag':
+    case 'worktree':
+    case 'submodule':
       return true
     case 'other':
       return false
@@ -141,8 +148,9 @@ function hasMenu(row: ColumnRow, data: SidebarData): boolean {
  * to a branch, check it out, branch from it, rename it, set what it follows,
  * delete it; to a remote branch, check it out as a local one; to a tag, check
  * it out on no branch, push it, delete it; to a remote, fetch it, prune it,
- * change it or remove it; to a section, make one of what it holds. Rows with
- * nothing to do open no menu.
+ * change it or remove it; to a worktree, open it or remove it; to a submodule,
+ * open it or bring it to the commit recorded for it; to a section, make one of
+ * what it holds. Rows with nothing to do open no menu.
  */
 function RowMenu({ path, data, children }: { path: string; data: SidebarData; children: ReactNode }) {
   const [row, setRow] = useState<ColumnRow | null>(null)
@@ -169,7 +177,7 @@ function RowMenu({ path, data, children }: { path: string; data: SidebarData; ch
         <ContextMenuTrigger render={<div />}>{children}</ContextMenuTrigger>
         <ContextMenuPopup size="lg">{row && <RowItems path={path} data={data} row={row} onAsk={setAsking} />}</ContextMenuPopup>
       </ContextMenu>
-      <RefDialogs path={path} sidebar={data} asking={asking} onDone={() => setAsking(null)} />
+      <RefDialogs path={path} sidebar={data} asking={asking} onAsk={setAsking} onDone={() => setAsking(null)} />
     </>
   )
 }
@@ -214,6 +222,13 @@ function RowItems({
     </ContextMenuItem>
   )
 
+  // Checking `name` out beside this worktree rather than in it.
+  const worktreeItem = (name: string) => (
+    <ContextMenuItem disabled={busy} onClick={() => void startOn(path, name)}>
+      {t('worktrees.checkoutBeside', { name })}
+    </ContextMenuItem>
+  )
+
   switch (row.kind) {
     case 'section':
       if (row.section === 'branches') {
@@ -235,6 +250,20 @@ function RowItems({
             onClick={() => onAsk({ kind: 'tag', target: head ?? 'HEAD', at: short(head ?? '') })}
           >
             {t('refs.newTag')}
+          </ContextMenuItem>
+        )
+      }
+      if (row.section === 'worktrees') {
+        return (
+          <ContextMenuItem disabled={busy || head === null} onClick={() => onAsk({ kind: 'start' })}>
+            {t('worktrees.startMenu')}
+          </ContextMenuItem>
+        )
+      }
+      if (row.section === 'submodules') {
+        return (
+          <ContextMenuItem disabled={busy} onClick={() => void bringSubmodules(path, [], onAsk)}>
+            {t('worktrees.updateAll')}
           </ContextMenuItem>
         )
       }
@@ -269,11 +298,11 @@ function RowItems({
       const branch = data.refs.branches.find((each) => each.name === row.name)
       if (!branch) return null
       const at = short(branch.target)
+      const tree = elsewhere(data, branch.name)
       return (
         <>
-          <ContextMenuItem disabled={busy || branch.head} onClick={() => void checkoutBranch(path, branch.name)}>
-            {t('refs.checkout', { name: branch.name })}
-          </ContextMenuItem>
+          <CheckOutItem path={path} sidebar={data} name={branch.name} disabled={busy || branch.head} />
+          {tree === undefined && !branch.head && worktreeItem(branch.name)}
           <ContextMenuItem onClick={() => onAsk({ kind: 'branch', from: branch.name, label: branch.name, at })}>
             {t('refs.newBranchFrom', { name: branch.name })}
           </ContextMenuItem>
@@ -305,8 +334,8 @@ function RowItems({
           <ContextMenuSeparator />
           <ContextMenuItem
             tone="danger"
-            disabled={busy || branch.head}
-            title={branch.head ? t('refs.deleteHead') : undefined}
+            disabled={busy || branch.head || tree !== undefined}
+            title={branch.head ? t('refs.deleteHead') : tree && t('worktrees.holds', { path: tree.path })}
             onClick={() => onAsk({ kind: 'delete-branch', branch })}
           >
             {t('refs.deleteMenu')}
@@ -321,9 +350,14 @@ function RowItems({
       const existing = data.refs.branches.find((each) => each.name === local)
       return (
         <>
-          <ContextMenuItem disabled={busy || existing?.head === true} onClick={() => void checkoutBranch(path, row.name)}>
-            {existing ? t('refs.checkout', { name: local }) : t('refs.checkoutAs', { name: local })}
-          </ContextMenuItem>
+          {existing ? (
+            <CheckOutItem path={path} sidebar={data} name={local} disabled={busy || existing.head} />
+          ) : (
+            <ContextMenuItem disabled={busy} onClick={() => void checkoutBranch(path, row.name)}>
+              {t('refs.checkoutAs', { name: local })}
+            </ContextMenuItem>
+          )}
+          {existing?.head !== true && elsewhere(data, local) === undefined && worktreeItem(local)}
           <ContextMenuItem
             onClick={() => onAsk({ kind: 'branch', from: row.name, label: row.name, at: short(branch.target), follows: local })}
           >
@@ -379,6 +413,41 @@ function RowItems({
         </>
       )
     }
+    case 'worktree': {
+      const tree = data.worktrees.find((each) => each.path === row.path)
+      if (!tree) return null
+      const why = fixed(tree)
+      return (
+        <>
+          <ContextMenuItem disabled={tree.current || tree.missing} onClick={() => openInTab(tree.path)}>
+            {t('worktrees.openTab')}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            tone="danger"
+            disabled={busy || why !== null}
+            title={why === null ? undefined : t(`worktrees.fixed.${why}`)}
+            onClick={() => onAsk({ kind: 'remove-worktree', worktree: tree })}
+          >
+            {t('worktrees.removeMenu')}
+          </ContextMenuItem>
+        </>
+      )
+    }
+    case 'submodule': {
+      const module = data.submodules.find((each) => each.path === row.path)
+      if (!module) return null
+      return (
+        <>
+          <ContextMenuItem disabled={module.checked_out === null} onClick={() => openInTab(`${path}/${module.path}`)}>
+            {t('worktrees.openTab')}
+          </ContextMenuItem>
+          <ContextMenuItem disabled={busy || !behind(module)} onClick={() => void bringSubmodules(path, [module.path], onAsk)}>
+            {t(module.checked_out === null ? 'worktrees.bringHere' : 'worktrees.bringTo', { at: short(module.recorded ?? '') })}
+          </ContextMenuItem>
+        </>
+      )
+    }
     case 'other':
       return null
   }
@@ -401,7 +470,7 @@ function sections(data: SidebarData, t: Translate): TreeNode[] {
       t('column.branches'),
       <GitBranch aria-hidden />,
       data.refs.branches.length,
-      folders('b', nameTree(data.refs.branches, (b) => b.name), branchLabel),
+      folders('b', nameTree(data.refs.branches, (b) => b.name), (branch) => branchLabel(branch, elsewhere(data, branch.name))),
     ),
     section(
       'remotes',
@@ -449,6 +518,13 @@ function sections(data: SidebarData, t: Translate): TreeNode[] {
           </Labelled>
         ),
       })),
+    ),
+    section(
+      'worktrees',
+      t('column.worktrees'),
+      <Layers aria-hidden />,
+      listed(data).length,
+      listed(data).map((tree) => ({ id: `w:${tree.path}`, label: worktreeLabel(tree, t) })),
     ),
     section(
       'submodules',
@@ -503,7 +579,31 @@ function folders<T>(prefix: string, nodes: NameNode<T>[], leaf: (item: T) => Rea
   })
 }
 
-function branchLabel(branch: Branch): ReactNode {
+/** A worktree's row: the branch in it, and what sets it apart from the rest.
+ * The one being looked at is drawn as the branch `HEAD` is on is. */
+function worktreeLabel(tree: Worktree, t: Translate): ReactNode {
+  const notes = [
+    tree.main && t('column.main'),
+    tree.branch === null && directory(tree.path),
+    tree.locked !== null && t('column.locked'),
+  ].filter((note) => note !== false)
+  return (
+    <Labelled
+      icon={<FolderGit2 aria-hidden />}
+      iconClassName={tree.current ? 'text-accent' : undefined}
+      className={cn(tree.current && 'font-semibold')}
+      title={tree.path}
+    >
+      {worktreeName(tree)}
+      {notes.length > 0 && <span className="ml-1.5 text-2xs font-normal text-faint">{notes.join(' · ')}</span>}
+      {tree.missing && <span className="ml-1.5 text-2xs font-normal text-warn">{t('column.missing')}</span>}
+    </Labelled>
+  )
+}
+
+/** A branch's row. One checked out in another worktree, `tree`, carries its
+ * mark: git checks it out nowhere else. */
+function branchLabel(branch: Branch, tree: Worktree | undefined): ReactNode {
   const last = branch.name.split('/').at(-1) ?? branch.name
   const sync = branch.upstream ? aheadBehind(branch.upstream) : undefined
   return (
@@ -523,7 +623,19 @@ function branchLabel(branch: Branch): ReactNode {
           {sync.behind > 0 && `↓${String(sync.behind)}`}
         </span>
       ) : null}
+      {tree && <InWorktree path={tree.path} />}
     </Labelled>
+  )
+}
+
+function InWorktree({ path }: { path: string }) {
+  const { t } = useTranslation()
+  return (
+    <FolderGit2
+      role="img"
+      aria-label={t('worktrees.holds', { path })}
+      className="ml-1.5 inline size-3 align-[-0.125em] text-faint"
+    />
   )
 }
 

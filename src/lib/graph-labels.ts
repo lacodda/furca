@@ -1,4 +1,5 @@
 import type { Sidebar } from './generated/Sidebar'
+import type { Worktree } from './generated/Worktree'
 import { byVersionDescending } from './names'
 
 /*
@@ -76,7 +77,8 @@ export function matchNumber(matches: readonly number[], selected: number | null)
 }
 
 /** The commit a row of the left column names: a branch, a remote-tracking
- * branch or a tag, by the id the column gave the row. */
+ * branch, a tag, a stash entry or a worktree, by the id the column gave the
+ * row. */
 export function commitOfColumnRow(sidebar: Sidebar, id: string): string | null {
   if (id.startsWith('b:')) {
     const name = id.slice(2)
@@ -90,6 +92,7 @@ export function commitOfColumnRow(sidebar: Sidebar, id: string): string | null {
     const index = Number(id.slice(2))
     return sidebar.stashes.find((stash) => stash.index === index)?.commit ?? null
   }
+  if (id.startsWith('w:')) return worktreeOfRow(sidebar, id)?.commit ?? null
   if (id.startsWith('r:')) {
     // `r:origin:feature/x` is origin/feature/x; `r:origin` is the remote.
     const rest = id.slice(2)
@@ -101,17 +104,24 @@ export function commitOfColumnRow(sidebar: Sidebar, id: string): string | null {
   return null
 }
 
+/** The worktree a row of the left column is, by the id the column gave it. */
+function worktreeOfRow(sidebar: Sidebar, id: string): Worktree | undefined {
+  return sidebar.worktrees.find((tree) => `w:${tree.path}` === id)
+}
+
 /** What a row of the left column is, read from the id the column gave it. */
 export type ColumnRow =
-  | { kind: 'section'; section: 'branches' | 'remotes' | 'tags' | 'stashes' | 'submodules' }
+  | { kind: 'section'; section: 'branches' | 'remotes' | 'tags' | 'stashes' | 'worktrees' | 'submodules' }
   | { kind: 'branch'; name: string }
   | { kind: 'remote'; remote: string }
   /** `name` is the remote-tracking branch's whole name, `origin/feature/x`. */
   | { kind: 'remote-branch'; remote: string; name: string }
   | { kind: 'tag'; name: string }
+  | { kind: 'worktree'; path: string }
+  | { kind: 'submodule'; path: string }
   | { kind: 'other' }
 
-const SECTIONS = new Set(['branches', 'remotes', 'tags', 'stashes', 'submodules'])
+const SECTIONS = new Set(['branches', 'remotes', 'tags', 'stashes', 'worktrees', 'submodules'])
 
 /** The row of the left column `id` names. A remote's row and a folder of its
  * branches are both `r:` and a name, so `remotes` - the configured ones -
@@ -120,6 +130,8 @@ export function columnRow(id: string, remotes: readonly string[]): ColumnRow {
   if (SECTIONS.has(id)) return { kind: 'section', section: id as 'branches' }
   if (id.startsWith('b:')) return { kind: 'branch', name: id.slice(2) }
   if (id.startsWith('t:')) return { kind: 'tag', name: id.slice(2) }
+  if (id.startsWith('w:')) return { kind: 'worktree', path: id.slice(2) }
+  if (id.startsWith('m:')) return { kind: 'submodule', path: id.slice(2) }
   if (id.startsWith('r:')) {
     const rest = id.slice(2)
     const colon = rest.indexOf(':')

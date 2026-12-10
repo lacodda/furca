@@ -17,7 +17,11 @@ bump: Array<Edit>,
  * The commands run once the new number is written, whose changes go into
  * the release commit.
  */
-after_bump: Array<string>, changelog: string, gate: Array<string>, commit: string | null, ci: CiStep, tag: string | null, publish: Array<Publish>, 
+after_bump: Array<string>, changelog: string, gate: Array<string>, commit: string | null, ci: CiStep, tag: string | null, 
+/**
+ * The remotes the branch and the tag also go to, once the tag is out.
+ */
+mirrors: Array<string>, publish: Array<Publish>, 
 /**
  * The shop windows the run checks after the publish.
  */

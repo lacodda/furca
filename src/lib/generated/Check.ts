@@ -8,6 +8,6 @@ export type Check = {
 /**
  * A stable identifier: `number`, `commits`, `stack`, `manifests`,
  * `readme`, `descriptions`, `texts`, `changelog`, `registries`,
- * `trigger`, `installers`, `record`.
+ * `remote`, `trigger`, `installers`, `record`.
  */
 name: string, status: CheckStatus, summary: string, details: Array<string>, };

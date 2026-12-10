@@ -18,6 +18,7 @@ const sidebar = (over: Partial<Sidebar> = {}): Sidebar => ({
   remotes: [],
   stashes: [{ index: 0, message: 'WIP on main', commit: 's0', time: '', seconds: 0 }],
   submodules: [],
+  worktrees: [],
   ...over,
 })
 
@@ -133,7 +134,13 @@ describe('columnRow', () => {
     })
   })
 
-  it('has nothing to say of a folder, a stash or a submodule', () => {
-    for (const id of ['b/feature', 's:0', 'm:vendor/lib']) expect(columnRow(id, remotes)).toEqual({ kind: 'other' })
+  it('reads a worktree and a submodule by their paths', () => {
+    expect(columnRow('w:C:\\src\\app.worktrees\\fix', remotes)).toEqual({ kind: 'worktree', path: 'C:\\src\\app.worktrees\\fix' })
+    expect(columnRow('m:vendor/lib', remotes)).toEqual({ kind: 'submodule', path: 'vendor/lib' })
+    expect(columnRow('worktrees', remotes)).toEqual({ kind: 'section', section: 'worktrees' })
+  })
+
+  it('has nothing to say of a folder or a stash', () => {
+    for (const id of ['b/feature', 's:0']) expect(columnRow(id, remotes)).toEqual({ kind: 'other' })
   })
 })

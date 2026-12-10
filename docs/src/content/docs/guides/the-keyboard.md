@@ -143,6 +143,15 @@ they are run from the palette, or from the left column's menu.
 | <kbd>F2</kbd> | Rename the current branch |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> | New tag |
 
+### Worktrees and submodules
+
+**Open a worktree**, **Remove a worktree** and **Update every submodule** have no
+key: they are run from the palette, or from the left column's menu.
+
+| Keys | |
+| --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | Start a task in its own worktree |
+
 ### Changes
 
 **Stage everything** and **Unstage everything** are run from the palette.

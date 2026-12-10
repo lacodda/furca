@@ -1,5 +1,8 @@
 import { invoke, type Channel } from '@tauri-apps/api/core'
 import type { AbsorbTarget } from './generated/AbsorbTarget'
+import type { Adrift } from './generated/Adrift'
+import type { Beginning } from './generated/Beginning'
+import type { Begun } from './generated/Begun'
 import type { Blame } from './generated/Blame'
 import type { Conflict } from './generated/Conflict'
 import type { Deleted } from './generated/Deleted'
@@ -40,10 +43,13 @@ import type { Standing } from './generated/Standing'
 import type { Stash } from './generated/Stash'
 import type { StashAction } from './generated/StashAction'
 import type { Stepped } from './generated/Stepped'
+import type { SubmodulesUpdated } from './generated/SubmodulesUpdated'
 import type { Switched } from './generated/Switched'
 import type { TagDeletes } from './generated/TagDeletes'
 import type { TagPushes } from './generated/TagPushes'
+import type { Tasks } from './generated/Tasks'
 import type { WindowState } from './generated/WindowState'
+import type { WorktreeLosses } from './generated/WorktreeLosses'
 
 /*
  * The commands of furca-desktop, typed. The shapes are generated from the
@@ -173,6 +179,26 @@ export const api = {
   /** Deletes the tag `name` here, taking it away from `remotes` first. */
   tagDelete: (path: string, name: string, remotes: string[], heard: Channel<Reaching>) =>
     invoke<TagDeletes>('tag_delete', { path, name, remotes, heard }),
+  /** The open task cards work can begin from, or why there are none. */
+  tasks: (path: string) => invoke<Tasks>('tasks', { path }),
+  /** What `start` would do with `name`, and where; changes nothing. */
+  startLook: (path: string, name: string, from: string | null) => invoke<Beginning>('start_look', { path, name, from }),
+  /** Begins work on the branch `name` in a worktree of its own. A new branch
+   * starts at `from`, or at the main one for `null`; `task` is the card that
+   * is told the branch. */
+  start: (path: string, name: string, from: string | null, task: string | null) =>
+    invoke<Begun>('start', { path, name, from, task }),
+  /** What removing the worktree at `worktree` would lose. */
+  worktreeLosses: (path: string, worktree: string) => invoke<WorktreeLosses>('worktree_losses', { path, worktree }),
+  /** Removes the worktree at `worktree`, which was said to lose `losses`, and
+   * its tab; one that holds more by now is refused. */
+  worktreeRemove: (path: string, worktree: string, losses: WorktreeLosses) =>
+    invoke<WindowState>('worktree_remove', { path, worktree, losses }),
+  /** Brings the submodules at `paths` - every one for none - to the commits
+   * recorded for them, unless that leaves behind commits `left` does not
+   * name. */
+  submoduleUpdate: (path: string, paths: string[], left: Adrift[], heard: Channel<Reaching>) =>
+    invoke<SubmodulesUpdated>('submodule_update', { path, paths, left, heard }),
   /** Merges `name` - a branch, a remote branch, a tag, a commit - into the
    * branch `HEAD` is on; one that meets a conflict stops halfway. */
   merge: (path: string, name: string, ff: FastForward) => invoke<Stepped>('merge', { path, name, ff }),

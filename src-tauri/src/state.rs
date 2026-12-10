@@ -125,7 +125,8 @@ pub struct Tab {
     /// The root of the working tree, or the git directory of a bare
     /// repository: the one path a repository is known by.
     pub path: String,
-    /// What the tab says: the root's directory name.
+    /// What the tab says: the root's directory name, after the repository's
+    /// for a worktree linked to it.
     pub name: String,
 }
 
@@ -148,6 +149,17 @@ impl Tab {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.clone());
         Self { path, name }
+    }
+
+    /// The tab for the worktree rooted at `root`, linked to the repository
+    /// whose main one is at `main`: a directory called after a branch does
+    /// not say of what.
+    pub fn linked(root: &Path, main: &Path) -> Self {
+        let tab = Self::at(root);
+        Self {
+            name: format!("{} · {}", Self::at(main).name, tab.name),
+            ..tab
+        }
     }
 }
 
@@ -200,6 +212,15 @@ impl WindowState {
             Some(active) if active == index => Some(index.min(self.tabs.len() - 1)),
             other => other,
         };
+    }
+
+    /// Closes the tab of the repository at `path` and takes it off the recent
+    /// list: its directory is gone, and neither would open anything.
+    pub fn forget(&mut self, path: &str) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
+            self.close(index);
+        }
+        self.recent.retain(|recent| recent.path != path);
     }
 
     /// Puts the tab at `index` in front.
@@ -367,6 +388,30 @@ mod tests {
         assert_eq!(state.active, Some(0), "the last tab closed: its left one");
         state.close(0);
         assert_eq!(state.active, None);
+    }
+
+    #[test]
+    fn a_repository_that_is_gone_leaves_the_tabs_and_the_recent_list() {
+        let mut state = WindowState::default();
+        for name in ["a", "b"] {
+            state.open(tab(name));
+        }
+        let gone = tab("a").path;
+        state.forget(&gone);
+        assert_eq!(names(&state), ["b"]);
+        assert_eq!(state.active, Some(0), "the one in front stays there");
+        assert!(state.recent.iter().all(|recent| recent.path != gone));
+        // Not open and not recent: nothing to take away.
+        state.forget(&gone);
+        assert_eq!(names(&state), ["b"]);
+    }
+
+    #[test]
+    fn a_worktrees_tab_says_whose_it_is() {
+        let root = Path::new("src").join("app.worktrees").join("fix-footer");
+        let tab = Tab::linked(&root, &Path::new("src").join("app"));
+        assert_eq!(tab.name, "app · fix-footer");
+        assert_eq!(tab.path, root.to_string_lossy());
     }
 
     #[test]

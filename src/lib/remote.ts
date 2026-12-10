@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import { Channel } from '@tauri-apps/api/core'
 import { api, failure } from './api'
+import type { Adrift } from './generated/Adrift'
+import type { Begun } from './generated/Begun'
 import type { FastForward } from './generated/FastForward'
 import type { Fetched } from './generated/Fetched'
 import type { FileChange } from './generated/FileChange'
@@ -15,16 +17,21 @@ import type { Reconcile } from './generated/Reconcile'
 import type { Remotes } from './generated/Remotes'
 import type { Deleted } from './generated/Deleted'
 import type { Stepped } from './generated/Stepped'
+import type { SubmodulesUpdated } from './generated/SubmodulesUpdated'
 import type { Switched } from './generated/Switched'
 import type { TagDeletes } from './generated/TagDeletes'
 import type { TagPushes } from './generated/TagPushes'
+import type { Worktree } from './generated/Worktree'
+import type { WorktreeLosses } from './generated/WorktreeLosses'
+import { openInTab, tabGone } from './tabs'
+import { worktreeName } from './worktrees'
 
 /*
  * The runs the window makes on a repository's remotes and refs - fetch, pull,
- * push, prune; a checkout, a branch or a tag deleted, a tag pushed; a merge,
- * a pick, a revert, a rebase, a squash, an absorb and the steps of one
- * halfway - one
- * repository at a time, kept per repository while the window is: the toolbar
+ * push, prune; a checkout, a branch or a tag deleted, a tag pushed; a worktree
+ * made or removed, submodules updated; a merge, a pick, a revert, a rebase, a
+ * squash, an absorb and the steps of one halfway - one repository at a time,
+ * kept per repository while the window is: the toolbar
  * draws which one is going and how far it has got, the foot of the window says
  * it in words, and what came of the last one stays until the next, or, when
  * it went well, for a few seconds.
@@ -46,6 +53,9 @@ export type Doing =
   | 'unfollow'
   | 'push-tag'
   | 'delete-tag'
+  | 'start'
+  | 'remove-worktree'
+  | 'submodules'
   | Stepping
 
 /** What brings commits together or rewrites them, and what goes on with it
@@ -72,6 +82,9 @@ export type Outcome =
   | { ok: true; doing: 'unfollow'; branch: string }
   | { ok: true; doing: 'push-tag'; tag: string; pushes: TagPushes }
   | { ok: true; doing: 'delete-tag'; tag: string; deletes: TagDeletes }
+  | { ok: true; doing: 'start'; begun: Begun }
+  | { ok: true; doing: 'remove-worktree'; worktree: Worktree }
+  | { ok: true; doing: 'submodules'; updated: SubmodulesUpdated }
   | { ok: true; doing: Stepping; stepped: Stepped }
   /** `reached` are the remotes that took it, when some did and some did not. */
   | { ok: false; doing: Doing; reason: string; reached?: string[] }
@@ -233,6 +246,35 @@ export function deleteTag(path: string, name: string, remotes: string[]): Promis
   )
 }
 
+/** Checks the branch `name` out in a worktree of its own, and opens that in a
+ * tab: the one it is in already, or a new one. */
+export async function startOn(path: string, name: string): Promise<Outcome> {
+  const outcome = await go(path, 'start', () =>
+    api.start(path, name, null, null).then((begun): Outcome => ({ ok: true, doing: 'start', begun })),
+  )
+  if (outcome.ok && outcome.doing === 'start') openInTab(outcome.begun.started.worktree.path)
+  return outcome
+}
+
+/** Removes `worktree`, which the window said loses `losses`, and its tab. */
+export function removeWorktree(path: string, worktree: Worktree, losses: WorktreeLosses): Promise<Outcome> {
+  return go(path, 'remove-worktree', () =>
+    api.worktreeRemove(path, worktree.path, losses).then((state): Outcome => {
+      tabGone(worktree.path, state)
+      return { ok: true, doing: 'remove-worktree', worktree }
+    }),
+  )
+}
+
+/** Brings the submodules at `paths` - every one for none - to the commits
+ * recorded for them. When that would leave commits behind that `left` does not
+ * name, nothing moves, and the outcome says which: the window asks. */
+export function updateSubmodules(path: string, paths: string[], left: Adrift[] = []): Promise<Outcome> {
+  return go(path, 'submodules', (heard) =>
+    api.submoduleUpdate(path, paths, left, heard).then((updated): Outcome => ({ ok: true, doing: 'submodules', updated })),
+  )
+}
+
 /** Merges `name` into the branch `HEAD` is on. A merge that meets a conflict
  * went well: it stopped halfway, which the window shows. */
 export function mergeInto(path: string, name: string, ff: FastForward): Promise<Outcome> {
@@ -354,6 +396,17 @@ export function summary(outcome: Outcome & { ok: true }): Said {
       return remotes === ''
         ? { key: 'refs.deletedTag', values: { tag: outcome.tag } }
         : { key: 'refs.deletedTagThere', values: { tag: outcome.tag, remotes } }
+    }
+    case 'start': {
+      const { branch, made, worktree } = outcome.begun.started
+      return { key: made ? 'worktrees.started' : 'worktrees.already', values: { branch, path: worktree.path } }
+    }
+    case 'remove-worktree':
+      return { key: 'worktrees.removed', values: { name: worktreeName(outcome.worktree) } }
+    case 'submodules': {
+      const { moved, adrift } = outcome.updated
+      if (adrift.length > 0) return { key: 'worktrees.adriftTitle', values: {} }
+      return moved.length === 0 ? { key: 'worktrees.inStep', values: {} } : { key: 'worktrees.updated', values: { count: moved.length } }
     }
     case 'merge':
     case 'cherry-pick':

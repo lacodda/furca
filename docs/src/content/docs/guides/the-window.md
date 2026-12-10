@@ -1,6 +1,6 @@
 ---
 title: The window
-description: Open repositories in tabs, save sets of them as sessions, read their history as a graph, search it, see their branches, remotes, tags, stashes and submodules, watch the working copy as files are saved, stage and commit, fetch, pull and push, merge and rebase, and see every git command the window runs.
+description: Open repositories in tabs, save sets of them as sessions, read their history as a graph, search it, see their branches, remotes, tags, stashes, worktrees and submodules, watch the working copy as files are saved, stage and commit, fetch, pull and push, merge and rebase, start a task in a worktree of its own, and see every git command the window runs.
 ---
 
 The desktop window is the third door onto the same engine as the CLI: what it
@@ -43,7 +43,7 @@ Each open repository is a tab. A repository opens
 Opening a repository that is open already brings its tab forward instead of
 opening a second one, however the path was written. Two tabs with the same
 directory name add their parent's, so the bar never shows two it cannot tell
-apart.
+apart. A [worktree](#starting-a-task)'s tab says whose it is: `app · fix-footer`.
 
 | Keys | |
 | --- | --- |
@@ -83,17 +83,18 @@ them are the repository's refs:
 
 | Section | What it shows |
 | --- | --- |
-| **Branches** | Local branches, in folders by the `/` in their names. The branch `HEAD` is on is in bold with its mark in the accent; `↑2 ↓1` is how far it is from its upstream, and `gone` an upstream deleted on the remote and pruned. A right click checks one out, branches from it, renames it, sets what it follows or deletes it - see [Branches and tags](#branches-and-tags). |
+| **Branches** | Local branches, in folders by the `/` in their names. The branch `HEAD` is on is in bold with its mark in the accent; `↑2 ↓1` is how far it is from its upstream, and `gone` an upstream deleted on the remote and pruned. A right click checks one out, branches from it, renames it, sets what it follows or deletes it - see [Branches and tags](#branches-and-tags). A branch checked out in another worktree carries a mark that names the directory. |
 | **Remotes** | Each remote with its remote-tracking branches, in folders the same way. Pointing at a remote shows its address, without any password written into it; a right click fetches, prunes, edits or removes it - see [Fetching, pulling and pushing](#fetching-pulling-and-pushing). |
 | **Tags** | Newest version first: `v1.10.0` comes before `v1.9.0`. A right click checks one out on no branch, pushes it or deletes it. |
 | **Stashes** | The stash, newest first, by the message git wrote. Choosing an entry opens it under the graph, with what can be done to it - see [Stashing](#stashing). |
-| **Submodules** | Each submodule by its path, marked `not checked out` when it is not, and `moved` when what is checked out is not the commit the repository records. |
+| **Worktrees** | The repository itself and the worktrees linked to it, each by the branch in it, or by the commit when it is on none. The one on show has its mark in the accent; `locked` and `directory gone` say what git says of one. A right click opens one in a tab or removes it - see [Starting a task](#starting-a-task). |
+| **Submodules** | Each submodule by its path, marked `not checked out` when it is not, and `moved` when what is checked out is not the commit the repository records. A right click opens one in a tab or checks out the commit recorded for it - see [Submodules](#submodules). |
 
 The distances are against the last fetch: the window reads this machine only
 and asks no remote until you fetch. The column is one control - <kbd>Tab</kbd> reaches it once,
 the arrows move inside it, <kbd>Right</kbd> and <kbd>Left</kbd> open and close a
-folder. Choosing a branch, a remote branch, a tag or a stash entry takes the
-graph to its commit.
+folder. Choosing a branch, a remote branch, a tag, a stash entry or a worktree takes
+the graph to its commit.
 
 ## The graph
 
@@ -450,12 +451,12 @@ keyboard: <kbd>Ctrl</kbd>+<kbd>B</kbd> asks which branch to check out,
 make a branch or a tag at the commit chosen, and <kbd>F2</kbd> renames the current
 branch - see [the keyboard](/furca/guides/the-keyboard/).
 
-![The menu of a branch in the left column: Check out, New branch from it, New tag on it, Rename, Follow a remote branch, Stop following origin/feature/orbit-view, and Delete](../../../assets/window-branches.png)
+![The menu of a branch in the left column: Check out, Check out in a worktree of its own, New branch from it, New tag on it, Merge it into main, Rebase main onto it, Rename, Follow a remote branch, Stop following origin/feature/orbit-view, and Delete](../../../assets/window-branches.png)
 
 | Over | In its menu |
 | --- | --- |
-| **A branch** | Check it out; a new branch or a new tag on it; merge it into the current branch; rename it; have it follow a remote branch, or stop following one; delete it. |
-| **A remote branch** | Check it out as the local branch of its name - made to follow it when there is none, the one there when it follows it already; a new branch from it; merge it into the current branch. |
+| **A branch** | Check it out, here or in a worktree of its own - or open the worktree it is checked out in already; a new branch or a new tag on it; merge it into the current branch; rename it; have it follow a remote branch, or stop following one; delete it. |
+| **A remote branch** | Check it out as the local branch of its name - made to follow it when there is none, the one there when it follows it already - here or in a worktree of its own; a new branch from it; merge it into the current branch. |
 | **A tag** | Check it out on no branch; a new branch from it; merge it into the current branch; push it to a remote, or to every one; delete it. |
 | **A commit of the graph** | Check out a branch that is on it; check the commit out on no branch; a new branch or a new tag on it; merge it into the current branch; cherry-pick it onto the current branch; revert it. |
 | **Branches**, **Tags** | A new branch, or a new tag, on the commit `HEAD` is on. |
@@ -472,7 +473,8 @@ marks the commit `HEAD`.
 Deleting a branch counts first what only it holds: the commits no other branch,
 remote branch or tag has. The question says how many go with it and where it was,
 and the foot of the window says it again once it is gone - which is what it takes to
-make it again. The branch `HEAD` is on cannot be deleted.
+make it again. The branch `HEAD` is on cannot be deleted, nor one checked out in another
+worktree: the menu says which directory holds it.
 
 A new tag with a message is an annotated tag: a push of its branch takes it along.
 Without one it is a bookmark that stays on this machine until it is pushed by name -
@@ -481,6 +483,58 @@ which remotes to take it away from too, since a remote that keeps it gives it ba
 on the next fetch. Pushing a tag and taking it away from a remote are runs on a
 remote like a push: the foot of the window says how far they have got. See
 [ADR 0022](https://github.com/lacodda/furca/blob/main/docs/adr/0022-a-checkout-is-decided-by-the-core-and-made-by-git.md).
+
+## Starting a task
+
+A task begun in a worktree of its own leaves what is open here as it is: the files,
+the index, the running build. **Start a task** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>,
+or the menu of **Worktrees**) asks for a branch, checks it out in a second working tree
+beside the repository - `app.worktrees/fix-footer` - and opens it in a tab. It is
+[`furca start`](/furca/reference/start/) in a window, and the same engine decides.
+
+![The dialog that starts a task: the branch ACME-7364-tail-crosses-the-sun-at-perihelion, filled in from the first of three open task cards, starting at the main branch, and under them where it will be checked out](../../../assets/window-start.png)
+
+| Field | |
+| --- | --- |
+| **Branch** | A new name, or a branch that is there already - here, or on one remote, which the new branch then follows. |
+| **Open task cards** | The cards of [rigger](https://lacodda.github.io/rigger/) worked in this repository, then the ones worked nowhere yet. Choosing one fills in its branch; choosing it again lets it go. Without rigger, or with no open card, they are not there. |
+| **Starts at** | Where a new branch begins: the main branch - the remote's when the one here is behind it - or any other branch. |
+
+The line under them says what **Start** will do as you type: a new branch and from
+where, a branch that is here already, or that the work is begun - and then the button
+says **Open** and only opens its tab. A card that named no branch is told which one it
+was begun on.
+
+**Check out … in a worktree of its own** in the menu of a branch or a remote branch
+does it without the dialog. git lets a branch be checked out in one worktree at a time,
+so for a branch that is in another one already the menu says **Open the worktree with …**
+in place of **Check out**.
+
+**Remove…** in a worktree's menu takes its directory away, with everything in it, and
+git's record of it. The branch stays. It asks first, and counts what is there and
+nowhere else: changes that are not committed, commits made on no branch, submodules
+checked out there. What has grown since the question is not taken: the window refuses
+and you are asked again. A directory some program works in is refused whole, with nothing
+removed. The repository itself, the worktree on show, a locked one and one a release is
+running in stay. What a link or a junction in the directory points at - a shared
+`node_modules` - is left alone. See
+[ADR 0027](https://github.com/lacodda/furca/blob/main/docs/adr/0027-git-keeps-the-list-of-worktrees-and-furca-takes-the-directory-away.md)
+and [worktree](/furca/reference/worktree/).
+
+## Submodules
+
+The menu of a submodule opens it in a tab, as the repository it is, and checks out the
+commit the repository records for it: **Check out** when it is not checked out yet,
+which clones it first, **Update to** when it stands at another commit. **Update every
+submodule**, in the menu of **Submodules** and in the palette, does it for all of them.
+Nothing is updated behind your back: a checkout or a pull that moves a recorded commit
+leaves the submodule marked `moved`.
+
+An update puts a submodule on no branch. When the commits it stands on were made on no
+branch either, nothing would name them afterwards, so the window says how many there are
+and in which submodule, and moves nothing until you answer. Changes that are not
+committed there stay where they do not meet the files being checked out; where they do,
+git refuses in its own words. See [submodule](/furca/reference/submodule/).
 
 ## Merging and conflicts
 
@@ -634,7 +688,7 @@ checkpoint knows where that was. See
 
 ## What the window writes
 
-Nothing in your history unless you press **Commit**, **Pull**, **Merge**, **Cherry-pick**, **Revert**, **Continue**, **Run** or **Resume**; nothing on a remote unless you push, run or resume; nothing in your working tree, your stash or your list of remotes unless you stage, discard, stash, pull, merge, resolve or change a remote. A fetch moves only remote-tracking branches and tags. One file, in the background: when a repository has no
+Nothing in your history unless you press **Commit**, **Pull**, **Merge**, **Cherry-pick**, **Revert**, **Continue**, **Run** or **Resume**; nothing on a remote unless you push, run or resume; nothing in your working tree, your stash or your list of remotes unless you stage, discard, stash, pull, merge, resolve, update a submodule or change a remote. A worktree is made beside the repository when you start a task, and removed when you remove it. A fetch moves only remote-tracking branches and tags. One file, in the background: when a repository has no
 commit-graph file, or one more than a thousand commits behind, the window has
 git write one - `git commit-graph write --reachable --split`, the file `git gc`
 writes on its own - and the status line along the foot says so. Without it the

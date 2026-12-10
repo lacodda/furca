@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::branch::Checkout;
 use crate::error::{Error, wrap};
@@ -64,7 +64,7 @@ pub struct Worktree {
 }
 
 /// What removing a worktree would take with it that is nowhere else.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct WorktreeLosses {
     /// Paths in it that are not committed: changed, staged or untracked. What
@@ -81,6 +81,14 @@ impl WorktreeLosses {
     /// Whether removing it loses nothing.
     pub fn none(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether it loses anything `said` did not say: an answer given to
+    /// `said` is then an answer to another question.
+    pub fn more_than(&self, said: &Self) -> bool {
+        self.changes > said.changes
+            || self.commits > said.commits
+            || self.submodules > said.submodules
     }
 }
 

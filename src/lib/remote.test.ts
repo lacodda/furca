@@ -100,6 +100,24 @@ describe('summary of a checkout, a deletion and a tag', () => {
     })
   })
 
+  it('tells a worktree made from one the branch was in already', () => {
+    const worktree = { path: '/src/app.worktrees/fix', branch: 'fix', commit: 'a', main: false, current: false, locked: null, missing: false }
+    const begun = { started: { branch: 'fix', worktree, from: 'main', made: true }, unrecorded: null }
+    const values = { branch: 'fix', path: worktree.path }
+    expect(summary({ ok: true, doing: 'start', begun })).toEqual({ key: 'worktrees.started', values })
+    const again = { ...begun, started: { ...begun.started, made: false } }
+    expect(summary({ ok: true, doing: 'start', begun: again })).toEqual({ key: 'worktrees.already', values })
+    expect(summary({ ok: true, doing: 'remove-worktree', worktree })).toEqual({ key: 'worktrees.removed', values: { name: 'fix' } })
+  })
+
+  it('tells submodules that moved from ones in step, and from ones the window has to ask about', () => {
+    const moved = [{ path: 'lib', from: null, to: 'a' }]
+    expect(summary({ ok: true, doing: 'submodules', updated: { moved, adrift: [] } })).toEqual({ key: 'worktrees.updated', values: { count: 1 } })
+    expect(summary({ ok: true, doing: 'submodules', updated: { moved: [], adrift: [] } }).key).toBe('worktrees.inStep')
+    const adrift = [{ path: 'lib', commits: 1 }]
+    expect(summary({ ok: true, doing: 'submodules', updated: { moved: [], adrift } }).key).toBe('worktrees.adriftTitle')
+  })
+
   it('names the remotes a tag was taken away from, and none when it went from here only', () => {
     const deleted = { name: 'v1', target: 'a', lost: 0 }
     const here = { deleted, remotes: [], failed: [] }

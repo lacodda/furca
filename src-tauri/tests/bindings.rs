@@ -30,9 +30,11 @@ fn generated_dir() -> PathBuf {
 
 /// Hands every root type to `$each`: what the commands in `src/commands.rs`,
 /// `src/graph.rs`, `src/details.rs`, `src/commit.rs`, `src/stash.rs`,
-/// `src/remote.rs`, `src/refs.rs`, `src/merge.rs`, `src/rebase.rs` and `src/release.rs` take and return, what a search and
-/// a run on a remote send down their channels, and the payloads of the maintenance, graph, working copy and release events. What they depend on is
-/// followed from them.
+/// `src/remote.rs`, `src/refs.rs`, `src/worktrees.rs`, `src/merge.rs`,
+/// `src/rebase.rs` and `src/release.rs` take and return, what a search and a
+/// run on a remote send down their channels, and the payloads of the
+/// maintenance, graph, working copy and release events. What they depend on
+/// is followed from them.
 macro_rules! for_each_root {
     ($each:ident) => {
         $each! {
@@ -70,6 +72,11 @@ macro_rules! for_each_root {
             furca_desktop_lib::refs::TagPushes,
             furca_desktop_lib::refs::TagDeletes,
             furca_desktop_lib::working::RefsMoved,
+            furca_desktop_lib::worktrees::Tasks,
+            furca_desktop_lib::worktrees::Beginning,
+            furca_desktop_lib::worktrees::Begun,
+            furca_core::WorktreeLosses,
+            furca_desktop_lib::worktrees::SubmodulesUpdated,
             furca_core::FastForward,
             furca_core::Proceed,
             furca_core::Stepped,

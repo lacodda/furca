@@ -4,8 +4,14 @@ import type { Refs } from "./Refs";
 import type { Remote } from "./Remote";
 import type { Stash } from "./Stash";
 import type { Submodule } from "./Submodule";
+import type { Worktree } from "./Worktree";
 
 /**
  * What the left column shows of a repository.
  */
-export type Sidebar = { head: HeadSummary, refs: Refs, remotes: Array<Remote>, stashes: Array<Stash>, submodules: Array<Submodule>, };
+export type Sidebar = { head: HeadSummary, refs: Refs, remotes: Array<Remote>, stashes: Array<Stash>, submodules: Array<Submodule>, 
+/**
+ * The working trees, the main one first; just that one where none is
+ * linked to it.
+ */
+worktrees: Array<Worktree>, };

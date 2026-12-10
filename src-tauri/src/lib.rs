@@ -20,6 +20,7 @@ pub mod remote;
 pub mod stash;
 pub mod state;
 pub mod working;
+pub mod worktrees;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -221,6 +222,12 @@ pub fn run() {
             refs::tag_create,
             refs::tag_push,
             refs::tag_delete,
+            worktrees::tasks,
+            worktrees::start_look,
+            worktrees::start,
+            worktrees::worktree_losses,
+            worktrees::worktree_remove,
+            worktrees::submodule_update,
             merge::merge,
             merge::cherry_pick,
             merge::revert,

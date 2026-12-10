@@ -20,6 +20,7 @@ import type { WindowState } from '@/lib/generated/WindowState'
 import { openGraph } from '@/lib/graph'
 import { bound, KEYS, TAB_COMMANDS } from '@/lib/keys'
 import { openPalette } from '@/lib/palette'
+import { answerForTabs } from '@/lib/tabs'
 import { forget, listenForMaintenance, listenForRefs, readAll, refresh, sidebars } from '@/lib/repos'
 import { listenForConsole } from '@/lib/console'
 import { listenForWorkingCopy } from '@/lib/working'
@@ -124,7 +125,7 @@ function Shell({ initial }: { initial: WindowState }) {
   )
 
   const openPaths = useCallback(
-    async (paths: string[]) => {
+    async (paths: string[], note: string | null = null) => {
       const failed: string[] = []
       for (const path of paths) {
         try {
@@ -133,7 +134,7 @@ function Shell({ initial }: { initial: WindowState }) {
           failed.push(failure(cause))
         }
       }
-      setNotice(failed.length === 0 ? null : failed.join('\n'))
+      setNotice(failed.length === 0 ? note : failed.join('\n'))
     },
     [],
   )
@@ -163,6 +164,21 @@ function Shell({ initial }: { initial: WindowState }) {
       void apply(api.closeTab(index))
     },
     [apply, state.tabs],
+  )
+
+  // What a repository's view asks of the tabs: to open a worktree or a
+  // submodule of it, and to let go of one that was removed.
+  useEffect(
+    () =>
+      answerForTabs({
+        open: (path, note) => void openPaths([path], note),
+        gone: (path, state) => {
+          forget(path)
+          setClosed((before) => before.filter((each) => each !== path))
+          setState(state)
+        },
+      }),
+    [openPaths],
   )
 
   // The last tab closed that is not open again by now.

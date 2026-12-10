@@ -25,7 +25,7 @@ import type { TFunction } from 'i18next'
 export type Place = 'window' | 'graph' | 'changes' | 'diff' | 'file'
 
 /** The headings the sheet and the palette list commands under, in order. */
-export const GROUPS = ['window', 'tabs', 'views', 'history', 'file', 'remote', 'branches', 'changes', 'diff'] as const
+export const GROUPS = ['window', 'tabs', 'views', 'history', 'file', 'remote', 'branches', 'worktrees', 'changes', 'diff'] as const
 export type Group = (typeof GROUPS)[number]
 
 interface Row {
@@ -89,6 +89,11 @@ export const KEYS = {
   rebase: row('branches'),
   'delete-branch': row('branches'),
   'new-tag': row('branches', ['Mod+Shift+G']),
+
+  start: row('worktrees', ['Mod+Shift+N']),
+  'open-worktree': row('worktrees'),
+  'remove-worktree': row('worktrees'),
+  'update-submodules': row('worktrees'),
 
   stash: row('changes', ['Mod+Shift+S']),
   'stage-all': row('changes'),

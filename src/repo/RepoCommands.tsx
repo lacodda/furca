@@ -1,21 +1,25 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Cloud, FileClock, FileDiff, FilePen, GitBranch, GitCommitHorizontal, Tag as TagIcon } from 'lucide-react'
+import { Cloud, FileClock, FileDiff, FilePen, FolderGit2, GitBranch, GitCommitHorizontal, Tag as TagIcon } from 'lucide-react'
 import { useCommands } from '@/components/ui/commands'
 import { api, failure } from '@/lib/api'
 import { detailsIfRead } from '@/lib/details'
 import { openFile, type Pane } from '@/lib/file-view'
 import type { GraphRow } from '@/lib/generated/GraphRow'
 import type { Sidebar } from '@/lib/generated/Sidebar'
+import type { Worktree } from '@/lib/generated/Worktree'
 import { findCommits } from '@/lib/graph'
 import { bound } from '@/lib/keys'
 import { short } from '@/lib/names'
 import { matching, MOST, openPalette, useSources, type Entry, type Prompt } from '@/lib/palette'
 import { checkoutBranch, useReach } from '@/lib/remote'
 import { useHalfway } from '@/lib/repos'
+import { openInTab } from '@/lib/tabs'
 import { useWorkingCopy, type Area } from '@/lib/working'
+import { directory, elsewhere, fixed, worktreeName } from '@/lib/worktrees'
 import { showCommitFile } from './Details'
 import { RefDialogs, type Asking } from './Refs'
+import { bringSubmodules } from './Worktrees'
 import { showChange } from './WorkingCopy'
 
 /** The lists of the working copy in the order the window draws them. */
@@ -35,7 +39,8 @@ export interface RepoCommandsProps {
 /**
  * What the keyboard and the palette can do to the branches of the repository
  * in front - check one out, make one, rename the current one, merge or rebase
- * onto one, delete one, put a tag on a commit - and what the palette finds in
+ * onto one, delete one, put a tag on a commit - to its worktrees - begin work
+ * in one, open one, remove one - and submodules; and what the palette finds in
  * it besides the commands: its branches and tags, the commits its history
  * search finds, the files that changed. A command that needs a branch opens
  * the palette on the question; the answer opens the same dialog the left
@@ -105,6 +110,20 @@ export function RepoCommands({ path, sidebar, chosen, onJump, onChanges }: RepoC
     return rows
   }
 
+  const trees = sidebar?.worktrees ?? []
+  const others = trees.filter((tree) => !tree.current && !tree.missing)
+  const removable = trees.filter((tree) => fixed(tree) === null)
+  const treeEntries = (from: Worktree[], act: (tree: Worktree) => void) =>
+    from.map(
+      (tree): Entry => ({
+        id: `worktree:${tree.path}`,
+        label: worktreeName(tree),
+        hint: directory(tree.path),
+        icon: <FolderGit2 />,
+        run: () => act(tree),
+      }),
+    )
+
   const ask = (prompt: Omit<Prompt, 'empty'>) => openPalette({ ...prompt, empty: t('palette.noRefs') })
 
   /** Asks which file, among the ones git tracks, and opens its history or
@@ -138,8 +157,13 @@ export function RepoCommands({ path, sidebar, chosen, onJump, onChanges }: RepoC
         ask({
           id: 'checkout',
           placeholder: t('palette.checkout'),
-          // A remote branch is checked out as the local branch that follows it.
-          entries: refEntries({ remote: true }, (_, name) => void checkoutBranch(path, name)),
+          // A remote branch is checked out as the local branch that follows
+          // it; one in another worktree is gone to there.
+          entries: refEntries({ remote: true }, (_, name) => {
+            const tree = sidebar === null ? undefined : elsewhere(sidebar, name)
+            if (tree === undefined) void checkoutBranch(path, name)
+            else openInTab(tree.path)
+          }),
         }),
       enabled: refs !== undefined && !busy,
       whileTyping: true,
@@ -194,6 +218,34 @@ export function RepoCommands({ path, sidebar, chosen, onJump, onChanges }: RepoC
     },
     { ...bound(t, 'file-history'), run: () => pickFile('change'), enabled: head?.commit != null },
     { ...bound(t, 'blame-file'), run: () => pickFile('blame'), enabled: head?.commit != null },
+    { ...bound(t, 'start'), run: () => setAsking({ kind: 'start' }), enabled: head?.commit != null && !busy, whileTyping: true },
+    {
+      ...bound(t, 'open-worktree'),
+      run: () =>
+        openPalette({
+          id: 'open-worktree',
+          placeholder: t('palette.openWorktree'),
+          empty: t('palette.noWorktrees'),
+          entries: treeEntries(others, (tree) => openInTab(tree.path)),
+        }),
+      enabled: others.length > 0,
+    },
+    {
+      ...bound(t, 'remove-worktree'),
+      run: () =>
+        openPalette({
+          id: 'remove-worktree',
+          placeholder: t('palette.removeWorktree'),
+          empty: t('palette.noWorktrees'),
+          entries: treeEntries(removable, (tree) => setAsking({ kind: 'remove-worktree', worktree: tree })),
+        }),
+      enabled: removable.length > 0 && !busy,
+    },
+    {
+      ...bound(t, 'update-submodules'),
+      run: () => void bringSubmodules(path, [], setAsking),
+      enabled: (sidebar?.submodules.length ?? 0) > 0 && !busy,
+    },
     {
       ...bound(t, 'new-tag'),
       run: () => {
@@ -274,5 +326,5 @@ export function RepoCommands({ path, sidebar, chosen, onJump, onChanges }: RepoC
     },
   ])
 
-  return sidebar ? <RefDialogs path={path} sidebar={sidebar} asking={asking} onDone={() => setAsking(null)} /> : null
+  return sidebar ? <RefDialogs path={path} sidebar={sidebar} asking={asking} onAsk={setAsking} onDone={() => setAsking(null)} /> : null
 }

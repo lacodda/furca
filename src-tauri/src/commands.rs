@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 
-use furca_core::{HeadSummary, Refs, Remote, Repository, Standing, Stash, Submodule};
+use furca_core::{HeadSummary, Refs, Remote, Repository, Standing, Stash, Submodule, Worktree};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -103,6 +103,9 @@ pub struct Sidebar {
     pub remotes: Vec<Remote>,
     pub stashes: Vec<Stash>,
     pub submodules: Vec<Submodule>,
+    /// The working trees, the main one first; just that one where none is
+    /// linked to it.
+    pub worktrees: Vec<Worktree>,
 }
 
 /// The repositories the owner's record keeps - `furca line`'s list - or why
@@ -120,7 +123,10 @@ fn tab_for(path: &Path) -> Result<Tab, String> {
     let repo = Repository::open(path).map_err(|e| e.to_string())?;
     let root = repo.workdir().unwrap_or_else(|| repo.git_dir());
     let root = state::normalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    Ok(Tab::at(&root))
+    Ok(match repo.linked_to() {
+        Some(main) => Tab::linked(&root, &main),
+        None => Tab::at(&root),
+    })
 }
 
 /// Runs `work` on a thread of its own and waits for it without holding up
@@ -285,6 +291,7 @@ fn read_sidebar(path: &str) -> Result<Sidebar, String> {
         remotes: repo.remotes().map_err(text)?,
         stashes: repo.stashes().map_err(text)?,
         submodules: repo.submodules().map_err(text)?,
+        worktrees: repo.worktrees().map_err(text)?,
     })
 }
 

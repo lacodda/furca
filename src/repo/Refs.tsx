@@ -52,10 +52,13 @@ import {
   useReach,
 } from '@/lib/remote'
 import { useHalfway } from '@/lib/repos'
+import { openInTab } from '@/lib/tabs'
 import { useWorkingCopy } from '@/lib/working'
+import { elsewhere } from '@/lib/worktrees'
 import { ConfirmDiscard } from './ConfirmDiscard'
 import { RemoteDialog, RemoveRemote } from './Reach'
 import { RebaseDialogs, type Rewriting } from './Rebase'
+import { WorktreeDialogs, type Working } from './Worktrees'
 
 /*
  * Branches and tags from the window: the dialogs that make, rename and delete
@@ -65,7 +68,8 @@ import { RebaseDialogs, type Rewriting } from './Rebase'
  * is done, and git's own words when it refuses. Merging one into the current
  * branch, and picking or reverting a commit, are asked here too (ADR 0023);
  * what rewrites commits - a rebase, a squash, an absorb - is asked in
- * `Rebase.tsx` (ADR 0024).
+ * `Rebase.tsx` (ADR 0024), and worktrees and submodules in `Worktrees.tsx`
+ * (ADR 0027).
  */
 
 /** A question the window is asking about a ref: which dialog is open. */
@@ -87,17 +91,21 @@ export type Asking =
   | { kind: 'pick'; commit: Commit; into: string }
   | { kind: 'revert'; commit: Commit; into: string }
   | Rewriting
+  | Working
 
 /** The dialog `asking` names, over the repository at `path`. */
 export function RefDialogs({
   path,
   sidebar,
   asking,
+  onAsk,
   onDone,
 }: {
   path: string
   sidebar: Sidebar
   asking: Asking | null
+  /** Opens the next question, for an answer that leads to one. */
+  onAsk: (asking: Asking) => void
   onDone: () => void
 }) {
   const shut = (open: boolean) => {
@@ -155,6 +163,13 @@ export function RefDialogs({
         asking={
           asking?.kind === 'rebase' || asking?.kind === 'plan' || asking?.kind === 'squash' || asking?.kind === 'absorb' ? asking : null
         }
+        onDone={onDone}
+      />
+      <WorktreeDialogs
+        path={path}
+        sidebar={sidebar}
+        asking={asking?.kind === 'start' || asking?.kind === 'remove-worktree' || asking?.kind === 'adrift' ? asking : null}
+        onAsk={onAsk}
         onDone={onDone}
       />
     </>
@@ -617,6 +632,35 @@ function DeleteTag({
   )
 }
 
+/** The item that checks the local branch `name` out - or, for one checked out
+ * in another worktree, where git keeps it to itself, opens that worktree. */
+export function CheckOutItem({
+  path,
+  sidebar,
+  name,
+  disabled,
+}: {
+  path: string
+  sidebar: Sidebar | null
+  name: string
+  disabled: boolean
+}) {
+  const { t } = useTranslation()
+  const tree = sidebar === null ? undefined : elsewhere(sidebar, name)
+  if (tree !== undefined) {
+    return (
+      <ContextMenuItem title={tree.path} onClick={() => openInTab(tree.path)}>
+        {t('worktrees.openWith', { name })}
+      </ContextMenuItem>
+    )
+  }
+  return (
+    <ContextMenuItem disabled={disabled} onClick={() => void checkoutBranch(path, name)}>
+      {t('refs.checkout', { name })}
+    </ContextMenuItem>
+  )
+}
+
 /** The commit a context menu over the graph was asked for: the row under the
  * pointer, or - from the keyboard, where the event comes from the grid - the
  * row chosen in it. */
@@ -682,9 +726,7 @@ export function CommitMenu({ path, sidebar, children }: { path: string; sidebar:
           {commit !== null && (
             <>
               {onIt.map((branch) => (
-                <ContextMenuItem key={branch.name} disabled={busy} onClick={() => void checkoutBranch(path, branch.name)}>
-                  {t('refs.checkout', { name: branch.name })}
-                </ContextMenuItem>
+                <CheckOutItem key={branch.name} path={path} sidebar={sidebar} name={branch.name} disabled={busy} />
               ))}
               <ContextMenuItem disabled={busy || here} onClick={() => void checkoutCommit(path, commit)}>
                 {t('refs.checkoutCommit', { at: short(commit) })}
@@ -763,7 +805,7 @@ export function CommitMenu({ path, sidebar, children }: { path: string; sidebar:
           )}
         </ContextMenuPopup>
       </ContextMenu>
-      {sidebar && <RefDialogs path={path} sidebar={sidebar} asking={asking} onDone={() => setAsking(null)} />}
+      {sidebar && <RefDialogs path={path} sidebar={sidebar} asking={asking} onAsk={setAsking} onDone={() => setAsking(null)} />}
     </>
   )
 }

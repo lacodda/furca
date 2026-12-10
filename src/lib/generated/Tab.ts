@@ -10,6 +10,7 @@ export type Tab = {
  */
 path: string, 
 /**
- * What the tab says: the root's directory name.
+ * What the tab says: the root's directory name, after the repository's
+ * for a worktree linked to it.
  */
 name: string, };
