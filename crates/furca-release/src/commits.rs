@@ -48,9 +48,12 @@ impl Change {
         self.kind.as_deref() == Some(kind)
     }
 
-    /// A dependency update: `chore(deps)`, breaking or not.
+    /// A dependency update: `chore(deps)` or `build(deps)`, breaking or not.
+    /// The convention has no one type for it, and both are what people and
+    /// tools write. A `fix(deps)` is a fix - one crate pinned or patched - and
+    /// says nothing of the rest of the stack.
     pub fn updates_dependencies(&self) -> bool {
-        self.is("chore") && self.scope.as_deref() == Some("deps")
+        (self.is("chore") || self.is("build")) && self.scope.as_deref() == Some("deps")
     }
 
     /// How far this change alone moves the version.
@@ -146,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dependency_update_is_chore_with_the_deps_scope() {
+    fn a_dependency_update_is_chore_or_build_with_the_deps_scope() {
         assert!(change("chore(deps): update the toolchain").updates_dependencies());
         assert!(change("chore(deps)!: update the toolchain").updates_dependencies());
         assert!(!change("chore: tidy").updates_dependencies());
