@@ -79,6 +79,11 @@ pub struct Project {
     /// listed.
     #[serde(default)]
     pub as_written: Vec<String>,
+    /// The other remotes the release goes to, by name: the branch and the
+    /// tag, once the tag is out. A clone without one has nothing to push
+    /// there, and that is not a problem with the release.
+    #[serde(default)]
+    pub mirrors: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,6 +284,14 @@ impl Config {
             } else if root.join(entry).is_dir() != entry.ends_with('/') {
                 problems.push(format!(
                     "the `as_written` entry `{entry}` must end with `/` exactly when it is a directory"
+                ));
+            }
+        }
+
+        for mirror in &self.project.mirrors {
+            if mirror.is_empty() || mirror.contains(['/', ':', ' ']) || mirror.starts_with('-') {
+                problems.push(format!(
+                    "the `mirrors` entry `{mirror}` is not a remote's name; an address is the clone's own, kept by `git remote`"
                 ));
             }
         }

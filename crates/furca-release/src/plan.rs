@@ -329,9 +329,7 @@ impl Release {
         let needed = commits::needed(&changes);
 
         let tracked: BTreeSet<String> = self.repo.tracked_paths()?.into_iter().collect();
-        let versions = manifest::versions(&self.root, &config.project.manifests, &|path| {
-            tracked.contains(path)
-        })?;
+        let versions = self.versions(&|path| tracked.contains(path))?;
         let written: BTreeSet<&str> = versions.fields.iter().map(|f| f.version.as_str()).collect();
         let written_one = (written.len() == 1)
             .then(|| written.iter().next().and_then(|v| Version::parse(v).ok()))
@@ -469,6 +467,36 @@ impl Release {
             trigger: put_back.map(|(path, _)| path),
         };
         Ok((plan, bumps))
+    }
+
+    /// Every version the manifests carry, and the members that keep their
+    /// own: what the plan compares and the bump rewrites, read one way.
+    pub(crate) fn versions(
+        &self,
+        tracked: &dyn Fn(&str) -> bool,
+    ) -> Result<manifest::Versions, Error> {
+        let published = |path: &str| self.config.package.iter().any(|p| p.manifest == path);
+        manifest::versions(
+            &self.root,
+            &self.config.project.manifests,
+            &published,
+            tracked,
+        )
+    }
+
+    /// The mirrors `release.toml` names that this clone has. The remote the
+    /// branch follows gets the release anyway.
+    pub(crate) fn mirrors(&self) -> Result<Vec<String>, Error> {
+        let follows = self.repo.upstream()?.map(|u| u.remote);
+        let here = self.repo.remote_names();
+        Ok(self
+            .config
+            .project
+            .mirrors
+            .iter()
+            .filter(|name| here.contains(name) && follows.as_ref() != Some(name))
+            .cloned()
+            .collect())
     }
 
     fn changes(&self, since: Option<&str>) -> Result<Vec<Change>, Error> {
@@ -639,6 +667,12 @@ impl Release {
         } else {
             Status::Fail
         };
+        details.extend(versions.own.iter().map(|member| {
+            format!(
+                "{} keeps a version of its own, {}: the release leaves it",
+                member.path, member.version
+            )
+        }));
         Ok((check("manifests", status, summary, details), bump))
     }
 

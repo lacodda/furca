@@ -66,6 +66,9 @@ pub(crate) enum Place {
 #[derive(Debug, Default)]
 pub struct Versions {
     pub fields: Vec<Field>,
+    /// The workspace members that keep a version of their own, each as its
+    /// manifest says it: the release neither compares nor moves them.
+    pub own: Vec<Field>,
     pub problems: Vec<String>,
 }
 
@@ -74,15 +77,25 @@ pub struct Versions {
 /// entries its tracked `Cargo.lock` keeps for those members: a lockfile
 /// that still names the old number is rewritten by the first build, and the
 /// release commit would leave that change behind.
+///
+/// A workspace that keeps one version for its members in
+/// `[workspace.package]` may have a member that does not take it: a crate
+/// with a life of its own, whose number moves when it changes and not when
+/// the product is released. Such a member writes a `version` itself, and the
+/// release leaves it alone, with every dependency on it and its entry in the
+/// lockfile. One the release publishes - `published` says which, by manifest -
+/// or whose manifest is listed by name is the product's after all.
 pub fn versions(
     root: &Path,
     manifests: &[String],
+    published: &dyn Fn(&str) -> bool,
     tracked: &dyn Fn(&str) -> bool,
 ) -> Result<Versions, Error> {
     let mut out = Versions::default();
+    let carried = |path: &str| published(path) || manifests.iter().any(|m| m == path);
     for manifest in manifests {
         match Kind::of(manifest) {
-            Some(Kind::Cargo) => cargo_versions(root, manifest, tracked, &mut out)?,
+            Some(Kind::Cargo) => cargo_versions(root, manifest, &carried, tracked, &mut out)?,
             Some(Kind::Json) => {
                 let value = read_json(root, manifest)?;
                 match value.get("version").and_then(|v| v.as_str()) {
@@ -107,6 +120,7 @@ pub fn versions(
 fn cargo_versions(
     root: &Path,
     manifest: &str,
+    carried: &dyn Fn(&str) -> bool,
     tracked: &dyn Fn(&str) -> bool,
     out: &mut Versions,
 ) -> Result<(), Error> {
@@ -135,11 +149,18 @@ fn cargo_versions(
     // The packages whose version the bump moves, by name: the lockfile keeps
     // an entry for each.
     let mut bumped = Vec::new();
+    // The directories of the members that keep a version of their own.
+    let mut own_dirs = Vec::new();
     for (path, table) in &tables {
         let name = string_at(table, &["package", "name"]).map(str::to_owned);
         if let Some(version) = string_at(table, &["package", "version"]) {
-            out.fields
-                .push(field(path, &["package", "version"], version));
+            let written = field(path, &["package", "version"], version);
+            if shared.is_some() && !carried(path) {
+                own_dirs.push(parent(path));
+                out.own.push(written);
+                continue;
+            }
+            out.fields.push(written);
             bumped.extend(name);
         } else if shared.is_some() && inherits(table, "version") {
             bumped.extend(name);
@@ -147,7 +168,8 @@ fn cargo_versions(
     }
 
     // A path dependency on a member names the member's version as well; a
-    // path dependency outside the workspace is someone else's number.
+    // path dependency outside the workspace, or on a member with a version of
+    // its own, is another number.
     let member_dirs: Vec<String> = members.iter().map(|m| join(&base, m, "")).collect();
     for (path, table) in &tables {
         let dir = parent(path);
@@ -158,7 +180,8 @@ fn cargo_versions(
             let Some(version) = dependency.get("version").and_then(|v| v.as_str()) else {
                 continue;
             };
-            if member_dirs.contains(&join(&dir, dep_path, "")) {
+            let target = join(&dir, dep_path, "");
+            if member_dirs.contains(&target) && !own_dirs.contains(&target) {
                 out.fields.push(field(path, &keys, version));
             }
         }

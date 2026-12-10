@@ -31,7 +31,6 @@ use crate::config::Provider;
 use crate::error::Error;
 use crate::hosting::{self, Forge, Page, Run, State, Waited};
 use crate::install::{self, InstallTo, Machine, Order};
-use crate::manifest;
 use crate::plan::{Bumps, Release, Sources, Status};
 use crate::record::{Record, Shipped};
 use crate::registry::Registries;
@@ -703,9 +702,7 @@ impl Release {
 
         // The manifests read back as the new number, every one of them.
         let tracked: BTreeSet<String> = self.repo.tracked_paths()?.into_iter().collect();
-        let versions = manifest::versions(&self.root, &self.config.project.manifests, &|p| {
-            tracked.contains(p)
-        })?;
+        let versions = self.versions(&|p| tracked.contains(p))?;
         let wrong: Vec<String> = versions
             .fields
             .iter()

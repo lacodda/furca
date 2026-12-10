@@ -117,6 +117,18 @@ warning: a row is as likely a record ("since v1.4.0") as a sample, and
 rewriting a record turns it into a lie. If it is history, put it in a
 historical-versions block.
 
+### A member with a version of its own
+
+A workspace that keeps one number for its members under `[workspace.package]`
+may hold a crate with a life of its own - a library other products take, whose
+number moves when it changes and not when this product is released. A member
+that writes a `version` itself, instead of `version.workspace = true`, is left
+alone: its number is not compared with the product's and not bumped, nor is
+the `version` of a dependency on it, nor its entry in `Cargo.lock`. The
+`manifests` check names each one and the version it keeps. A member listed as
+a `[[package]]`, or by its own path in `project.manifests`, goes with the
+product after all.
+
 ### The tag trigger comes back by itself
 
 A new repository's first publish is by hand - a tag cannot create a package
