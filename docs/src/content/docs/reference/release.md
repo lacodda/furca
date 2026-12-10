@@ -290,10 +290,15 @@ step that stopped:
 - **A package was never published.** A tag cannot create a package its
   registry has not seen. Publish it by hand from the commit about to be
   tagged (`cargo publish -p NAME`), then `resume`.
-- **The publish workflow failed.** The tag is out and stays. Fix the workflow
-  and run it again for the tag, or publish by hand; `resume` then finds the
-  version in the registries, which is what counts. The tag's other workflows -
-  the release page among them - still have to end green.
+- **A workflow of the tag failed.** The tag is out and stays, and the workflow
+  in it cannot be mended. Fix it on the branch and start it again for the tag,
+  or put out by hand what is missing; `resume` then judges the release by what
+  is out. A version in its registries makes a red `ci.publish` no matter, and
+  a release page with every file of `[page] assets` beside it makes any other
+  red workflow of the tag no matter. The run stops on a red one once all the
+  same, so that it is seen.
+- **The next stage has begun.** Once the tag is out, commits made since are
+  not this release's: `resume` neither pushes them nor waits for their CI.
 - **A shop window is out of order.** The tag is out and stays. Mend it - run
   the release workflow again for a missing file, fix the site for a dead
   link - then `resume`, which verifies again.

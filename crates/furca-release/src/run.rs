@@ -294,6 +294,11 @@ struct Checkpoint {
     green: Option<String>,
     /// The commit the tag names, once the tag is on the remote.
     tagged: Option<String>,
+    /// The run stopped on a workflow of the tag that failed, and said so. A
+    /// resume after it judges the release by what is out: the workflow of a
+    /// tag cannot be mended, and one run again by hand is no run of the tag's.
+    #[serde(default)]
+    told_red: bool,
     /// The registries that hold the version, once they do.
     published: Option<Vec<String>>,
     page: Option<Page>,
@@ -623,6 +628,7 @@ impl Release {
             pushed: None,
             green: None,
             tagged: None,
+            told_red: false,
             published: None,
             page: None,
             verified: false,
@@ -1171,6 +1177,18 @@ impl Release {
         let Some(commit) = state.commit.clone() else {
             return Ok(false);
         };
+        // The tag names the commit that was pushed and went green. What has
+        // been committed since is the next release's: it is not pushed here,
+        // and its CI says nothing of this one.
+        if state.tagged.is_some() {
+            report.mark(
+                "push",
+                StepStatus::Skipped,
+                format!("{} is out: there is nothing left to push", state.tag),
+                Vec::new(),
+            );
+            return Ok(true);
+        }
         let Some(head) = self.repo.head()?.commit else {
             return Ok(false);
         };
@@ -1237,11 +1255,12 @@ impl Release {
         let Some(pushed) = state.pushed.clone() else {
             return Ok(false);
         };
-        if state.green.as_deref() == Some(pushed.as_str()) {
+        let green = state.green.as_deref();
+        if let Some(green) = green.filter(|green| *green == pushed || state.tagged.is_some()) {
             report.mark(
                 "ci",
                 StepStatus::Skipped,
-                format!("green on {} already", short(&pushed)),
+                format!("green on {} already", short(green)),
                 Vec::new(),
             );
             return Ok(true);
@@ -1594,10 +1613,20 @@ impl Release {
                 )),
                 Waited::Timeout { .. } => Some(format!("the workflows of {tag} are still running")),
             };
-            if let Some(summary) = stop {
+            // A red workflow stops the run once, so that it is seen. After
+            // that what is out decides: a tag's workflow cannot be mended, and
+            // the run a person starts by hand belongs to a branch.
+            let ended = !matches!(waited, Waited::Timeout { .. });
+            let forgiven =
+                ended && state.told_red && missing.is_empty() && self.is_out_whole(state, forge)?;
+            if stop.is_some() && forgiven {
+                lines.push("and all the same everything release.toml asks for is out".to_owned());
+            } else if let Some(summary) = stop {
+                state.told_red = ended;
+                save(&self.checkpoint_path(), state)?;
                 let mut details = lines;
                 details.push(format!(
-                    "{tag} is out and stays: fix the workflow and run it again for {tag}, then `furca release resume`"
+                    "{tag} is out and stays: fix the workflow and run it again for {tag}, or put out by hand what is missing, then `furca release resume`"
                 ));
                 report.mark("publish", StepStatus::Stopped, summary, details);
                 return Ok(false);

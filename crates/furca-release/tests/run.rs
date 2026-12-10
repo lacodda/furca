@@ -371,6 +371,8 @@ struct World {
     notes: RefCell<Option<String>>,
     /// Whether the forge refuses to write them.
     notes_refused: Cell<bool>,
+    /// The remote's address is no forge furca can read.
+    no_forge: Cell<bool>,
 }
 
 /// What the line's release notes end with.
@@ -404,6 +406,7 @@ impl World {
             told: RefCell::new(Vec::new()),
             notes: RefCell::new(Some(LIVE_NOTES.to_owned())),
             notes_refused: Cell::new(false),
+            no_forge: Cell::new(false),
         })
     }
 }
@@ -603,7 +606,8 @@ fn go(pair: &Pair, world: &Rc<World>, mode: Mode) -> (Report, Vec<String>) {
     let forge_world = world.clone();
     let forge = move |_url: &str, provider: Provider| -> Option<Box<dyn Forge>> {
         assert_eq!(provider, Provider::Github);
-        Some(Box::new(FakeForge(forge_world.clone())))
+        (!forge_world.no_forge.get())
+            .then(|| Box::new(FakeForge(forge_world.clone())) as Box<dyn Forge>)
     };
     let mut said = Vec::new();
     let mut tell = |told: Told| match told {
@@ -1105,7 +1109,9 @@ fn an_interrupted_run_is_taken_back_by_the_next() {
             world: world.clone(),
             bin: pair.bin(),
         };
-        let forge = |_: &str, _: Provider| -> Option<Box<dyn Forge>> { None };
+        let forge = |_: &str, _: Provider| -> Option<Box<dyn Forge>> {
+            Some(Box::new(FakeForge(world.clone())))
+        };
         let mut tell = |told: Told| {
             if matches!(told, Told::Said { step: "gate", .. }) {
                 panic!("killed");
@@ -1219,7 +1225,8 @@ fn a_red_publish_is_carried_on_once_the_registry_holds_the_version() {
 
     // Published by a re-run started from another commit: the registry is
     // what counts, and the red publish workflow no longer does. The release
-    // page's workflow still has to end green.
+    // page's workflow still has to end green while the page lacks a file.
+    *world.page_lacks.borrow_mut() = Some("demo-v0.3.0.sha256".to_owned());
     world
         .held
         .borrow_mut()
@@ -1240,10 +1247,140 @@ fn a_red_publish_is_carried_on_once_the_registry_holds_the_version() {
     );
     assert!(world.shipped.borrow().is_empty(), "nothing recorded yet");
 
-    world.release.set(State::Success);
+    // The page put out whole by a run started by hand: the tag's own run
+    // stays red for ever, and what is out is what counts.
+    *world.page_lacks.borrow_mut() = None;
     let (report, _) = go(&pair, &world, Mode::Resume);
     assert!(report.released, "{report:#?}");
     assert_eq!(status(&report, "tag"), StepStatus::Skipped);
+    let publish = report
+        .steps
+        .iter()
+        .find(|s| s.name == "publish")
+        .expect("the step");
+    assert!(
+        publish
+            .details
+            .iter()
+            .any(|d| d.starts_with("release.yml failed")),
+        "and it is still said: {publish:#?}"
+    );
+}
+
+/// A red workflow of the tag is seen once even when the page has everything:
+/// what failed may be something release.toml does not know to ask for.
+#[test]
+fn a_red_workflow_of_the_tag_stops_the_run_once_however_whole_the_page_is() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.release.set(State::Failure);
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "publish", "{report:#?}");
+
+    let (report, _) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}");
+}
+
+/// The tag is out, the page is not ready, and the next stage has begun: its
+/// commits are not this release's to push, nor is their CI its to wait for.
+#[test]
+fn a_resume_after_the_tag_leaves_later_commits_alone() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.draft.set(true);
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "verify", "{report:#?}");
+    let released = pair.head();
+
+    pair.write("NEXT.md", "the next stage\n");
+    pair.commit("feat: begin the next stage", NOW);
+    world.ci.set(State::Failure);
+    world.draft.set(false);
+    let (report, said) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    assert_eq!(status(&report, "push"), StepStatus::Skipped);
+    assert_eq!(status(&report, "ci"), StepStatus::Skipped);
+    assert_eq!(
+        pair.origin(&["rev-parse", "main"]),
+        released,
+        "what came after is not pushed"
+    );
+}
+
+#[test]
+fn a_remote_whose_ci_cannot_be_read_stops_before_anything_is_written() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.no_forge.set(true);
+    let before = pair.head();
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "plan", "{report:#?}");
+    assert!(
+        report
+            .stopped()
+            .expect("stopped")
+            .summary
+            .contains("furca can read the CI of"),
+        "{report:#?}"
+    );
+    assert_eq!(pair.head(), before);
+    assert!(!pair.checkpoint().exists());
+}
+
+/// The mirrors release.toml names get the branch and the tag; one that cannot
+/// be reached is said, and the release is out all the same.
+#[test]
+fn a_release_goes_to_its_mirrors_and_does_not_wait_for_one_that_is_down() {
+    let pair = Pair::new(PASS);
+    let mirror = pair.dir.path().join("mirror.git");
+    git(
+        pair.dir.path(),
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            "mirror.git",
+        ],
+        NOW,
+    );
+    let gone = pair.dir.path().join("gone.git");
+    for (name, path) in [("home", &mirror), ("down", &gone)] {
+        let path = path.to_str().expect("utf-8");
+        git(&pair.work(), &["remote", "add", name, path], NOW);
+    }
+    let named = |mirrors: &str| {
+        release_toml(PASS).replace(
+            "manifests = [\"Cargo.toml\"]\n",
+            &format!("manifests = [\"Cargo.toml\"]\nmirrors = [{mirrors}]\n"),
+        )
+    };
+    pair.write("release.toml", &named("\"home\", \"down\", \"never\""));
+    pair.commit("chore: name the mirrors", NOW - DAY);
+
+    let world = World::new(&pair);
+    let (report, said) = go(&pair, &world, Mode::Run);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    let mirrors = report
+        .steps
+        .iter()
+        .find(|s| s.name == "mirrors")
+        .expect("the step");
+    assert_eq!(mirrors.status, StepStatus::Skipped, "{mirrors:#?}");
+    assert_eq!(
+        mirrors.summary,
+        "main and v0.3.0 to home, and not to every mirror"
+    );
+    assert!(
+        mirrors
+            .details
+            .iter()
+            .any(|d| d == "by hand: `git push down main v0.3.0`"),
+        "{mirrors:#?}"
+    );
+    for name in ["main", "v0.3.0^{commit}"] {
+        assert_eq!(git(&mirror, &["rev-parse", name], NOW), pair.head());
+    }
 }
 
 #[test]
