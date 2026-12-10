@@ -1493,7 +1493,7 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "furca"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "clap",
  "furca-core",
@@ -1506,7 +1506,7 @@ dependencies = [
 
 [[package]]
 name = "furca-core"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "gix",
  "notify",
@@ -1519,7 +1519,7 @@ dependencies = [
 
 [[package]]
 name = "furca-desktop"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "furca-core",
  "furca-release",
@@ -1536,7 +1536,7 @@ dependencies = [
 
 [[package]]
 name = "furca-release"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "furca-core",
  "git-cliff-core",

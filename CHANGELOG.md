@@ -8,6 +8,25 @@ last release, which follow [Conventional Commits](https://www.conventionalcommit
 $ git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
 ```
 
+## [0.20.0] - 2026-12-10
+
+### Bug Fixes
+- End a version in a text at the target after it
+- Count build(deps) as an update of the stack
+- Start Windows PowerShell without another's modules
+- Ask only for the installers the page has files for
+- Judge a tagged release by what is out
+- Open the left column's menus again
+
+### Documentation
+- Show a release run with every step it has now
+
+### Features
+- Leave a member with a version of its own alone
+- Take a release to its mirrors, and refuse to follow one
+- Add worktrees, a start on a task, and submodule updates
+- Worktrees, tasks and submodules in the window
+
 ## [0.19.0] - 2026-12-06
 
 ### Build
