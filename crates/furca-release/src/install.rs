@@ -95,12 +95,7 @@ impl Machine for Local {
         dir: &Path,
         env: &[(String, String)],
     ) -> std::io::Result<Option<i32>> {
-        let mut command = Command::new(program);
-        command.args(args).current_dir(dir);
-        for (key, value) in env {
-            command.env(key, value);
-        }
-        self.wait(command)
+        self.wait(command_for(program, args, dir, env))
     }
 
     fn shell(&self, line: &str, dir: &Path) -> std::io::Result<Option<i32>> {
@@ -146,6 +141,29 @@ impl Machine for Local {
         }
     }
 }
+
+/// `program` with its arguments, its directory and what is added to its
+/// environment.
+///
+/// Windows PowerShell does not get this process's `PSModulePath`. Started from
+/// a terminal of PowerShell 7, furca carries that one's, and 5.1 then loads
+/// modules written for another .NET: `Expand-Archive` and `Get-FileHash` fail
+/// on calls it does not have. Without the variable it makes its own from the
+/// registry - what `pwsh` itself does when it starts `powershell`.
+fn command_for(program: &str, args: &[&str], dir: &Path, env: &[(String, String)]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args).current_dir(dir);
+    if program == WINDOWS_POWERSHELL {
+        command.env_remove("PSModulePath");
+    }
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    command
+}
+
+/// The PowerShell every Windows has, which runs the installers.
+const WINDOWS_POWERSHELL: &str = "powershell";
 
 /// How long a program's pipes may stay open once it has exited: what it left
 /// behind can hold them for as long as it lives, a compiler's server for one.
@@ -325,7 +343,7 @@ pub(crate) fn install(
     let (program, args, installer): (&str, Vec<String>, &str) = if cfg!(windows) {
         let script = root.join(INSTALLERS[0]);
         (
-            "powershell",
+            WINDOWS_POWERSHELL,
             vec![
                 "-NoProfile".to_owned(),
                 "-ExecutionPolicy".to_owned(),
@@ -339,6 +357,16 @@ pub(crate) fn install(
         let script = root.join(INSTALLERS[1]);
         ("sh", vec![script.display().to_string()], INSTALLERS[1])
     };
+    if !root.join(installer).is_file() {
+        // Only a product with no build for this system has none: release.toml
+        // is refused otherwise.
+        checks.push(fail(
+            "installer",
+            format!("there is no {installer}: {tag} has no build for this system"),
+            Vec::new(),
+        ));
+        return checks;
+    }
     let prefix = env_prefix(bin);
     let mut env = vec![(format!("{prefix}_VERSION"), tag.to_owned())];
     if let InstallTo::Dir(dir) = into {
@@ -709,6 +737,40 @@ mod tests {
         );
         assert_eq!(shown("caf\u{e9}\n".as_bytes()), "caf\u{e9}");
         assert_eq!(shown(b"\xff\n"), "\u{fffd}");
+    }
+
+    #[test]
+    fn windows_powershell_is_started_without_the_module_path_of_another() {
+        let dir = Path::new(".");
+        let module_path = |program: &str| {
+            command_for(program, &[], dir, &[("A".to_owned(), "1".to_owned())])
+                .get_envs()
+                .find(|(key, _)| *key == "PSModulePath")
+                .map(|(_, value)| value.map(ToOwned::to_owned))
+        };
+        assert_eq!(module_path("powershell"), Some(None), "taken out");
+        assert_eq!(module_path("sh"), None, "left as it is");
+    }
+
+    /// What the installers of the line do with it, in the real one.
+    #[cfg(windows)]
+    #[test]
+    fn windows_powershell_finds_modules_of_its_own() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("a.txt"), "a").expect("write");
+        let script = "$ErrorActionPreference = 'Stop'; Compress-Archive a.txt a.zip; Expand-Archive a.zip out; if ($env:PSModulePath -match 'powershell[\\\\_]7') { exit 7 }";
+        let code = Local {
+            output: Output::Stderr,
+        }
+        .run(
+            WINDOWS_POWERSHELL,
+            &["-NoProfile", "-Command", script],
+            dir.path(),
+            &[],
+        )
+        .expect("powershell starts");
+        assert_eq!(code, Some(0));
+        assert!(dir.path().join("out").join("a.txt").is_file());
     }
 
     /// One line per call, whichever stream it came on, and the exit code the
