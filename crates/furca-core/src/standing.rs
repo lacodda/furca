@@ -39,6 +39,22 @@ pub struct Standing {
     pub operation: Option<Operation>,
 }
 
+/// What a repository holds that has not gone anywhere yet, and nothing more: a
+/// part of its [`Standing`] for whoever reads many repositories in a row and
+/// asks only this. The nearest tag, the upstream and the stash cost about half
+/// as much again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Unsent {
+    /// As [`Standing::changed`].
+    pub changed: usize,
+    /// As [`Standing::untracked`].
+    pub untracked: usize,
+    /// As [`Standing::unpushed`].
+    pub unpushed: usize,
+    /// As [`Standing::operation`].
+    pub operation: Option<Operation>,
+}
+
 /// A branch against the remote-tracking branch it follows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -109,16 +125,17 @@ impl Repository {
             .map(|id| self.commit(id))
             .transpose()?;
         let head_id = self.inner.head_id().ok().map(|id| id.detach());
-        let (changed, untracked) = self.uncommitted()?;
+        let Unsent {
+            changed,
+            untracked,
+            unpushed,
+            operation,
+        } = self.unsent()?;
 
         let upstream = match head.upstream {
             None => None,
             Some(name) => Some(self.tracking(name, head_id)?),
         };
-
-        let mut local: Vec<gix::ObjectId> = head_id.into_iter().collect();
-        local.extend(self.peeled(Kind::LocalBranches)?);
-        let remote = self.peeled(Kind::RemoteBranches)?;
 
         Ok(Standing {
             branch: head.branch,
@@ -126,12 +143,27 @@ impl Repository {
             upstream,
             changed,
             untracked,
-            unpushed: self.count(local, remote)?,
+            unpushed,
             stashes: self.stashes()?.len(),
             tag: head_id
                 .map(|id| self.nearest_tag(id))
                 .transpose()?
                 .flatten(),
+            operation,
+        })
+    }
+
+    /// Reads what the repository holds that is nowhere else yet.
+    pub fn unsent(&self) -> Result<Unsent, Error> {
+        let (changed, untracked) = self.uncommitted()?;
+        let head = self.inner.head_id().ok().map(|id| id.detach());
+        let mut local: Vec<gix::ObjectId> = head.into_iter().collect();
+        local.extend(self.peeled(Kind::LocalBranches)?);
+        let remote = self.peeled(Kind::RemoteBranches)?;
+        Ok(Unsent {
+            changed,
+            untracked,
+            unpushed: self.count(local, remote)?,
             operation: self.inner.state().map(operation),
         })
     }

@@ -424,3 +424,27 @@ fn a_pattern_finds_the_repositories_in_a_directory_and_nothing_inside_one() {
     // Through the git directory, the same repository, once.
     assert_eq!(names(dir.path().join("alpha").join(".git")), ["alpha"]);
 }
+
+/// What is nowhere else yet, asked alone: the same counts as the whole
+/// standing has, whatever else the repository holds.
+#[test]
+fn what_is_unsent_is_the_same_asked_alone() {
+    let fixture = Fixture::new().pushed();
+    fixture.write("a.txt", "two\n");
+    fixture.git(&["commit", "--quiet", "--all", "-m", "go on"]);
+    fixture.write("a.txt", "three\n");
+    fixture.write("b.txt", "new\n");
+    let repo = fixture.open();
+    let unsent = repo.unsent().expect("it reads");
+    assert_eq!(
+        (unsent.changed, unsent.untracked, unsent.unpushed),
+        (1, 1, 1),
+        "{unsent:?}"
+    );
+    assert_eq!(unsent.operation, None);
+    let standing = repo.standing().expect("standing");
+    assert_eq!(
+        (standing.changed, standing.untracked, standing.unpushed),
+        (unsent.changed, unsent.untracked, unsent.unpushed)
+    );
+}
