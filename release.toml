@@ -41,13 +41,15 @@ registry = "crates"
 name = "furca-release"
 manifest = "crates/furca-release/Cargo.toml"
 
-# The files the tag's release page has to carry: checked after the publish,
-# and against the targets the installers ask for before the tag.
+# The files the release page has to carry: checked after the publish, and
+# against the targets the installers ask for before the tag. channels.json is the
+# list of update channels, made anew with every release.
 [page]
 assets = [
     "furca-{tag}-x86_64-pc-windows-msvc.zip",
     "furca-{tag}-x86_64-unknown-linux-gnu.tar.gz",
     "furca-{tag}-aarch64-apple-darwin.tar.gz",
+    "channels.json",
 ]
 
 # The CLI is installed for the owner from the release by the installers in

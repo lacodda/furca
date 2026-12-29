@@ -2,13 +2,78 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # `next` holds the next major version, and its early builds go out from it.
+    branches: [main, next]
   pull_request:
+  # Once a day, macOS with it.
+  schedule:
+    - cron: '37 5 * * *'
+  workflow_dispatch:
+
+# A pull request is checked as it is now. A commit on a branch is checked to the
+# end whatever comes after it: it may be a release, and one cut short looks like
+# a branch nobody checked.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
+# One pass from a release commit to the release (docs/adr/0032): the commit that
+# carries a new number is checked on every system, built and measured here, and
+# when all of it is green the last job tags the commit and puts the release out.
+# Any other commit is only checked.
 jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.due.outputs.due || 'false' }}
+      version: ${{ steps.due.outputs.version }}
+      tag: ${{ steps.due.outputs.tag }}
+      early: ${{ steps.due.outputs.early }}
+      os: ${{ steps.os.outputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 100
+      # furca itself says whether a release is due, and building it takes a
+      # couple of minutes. A number that is out already needs no such question.
+      - name: Is the number new
+        id: number
+        run: |
+          tag="v$(jq -r .version package.json)"
+          if [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$tag is out"
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.number.outputs.new == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.number.outputs.new == 'true'
+      - name: Is a release due
+        id: due
+        if: steps.number.outputs.new == 'true'
+        run: cargo run --quiet -p furca -- release due
+      # The machines with macOS are few, and a push waited an hour for one: they
+      # take a release, the daily run and whoever asks. An early build is not
+      # made for them.
+      - name: Which systems
+        id: os
+        env:
+          DUE: ${{ steps.due.outputs.due }}
+          EARLY: ${{ steps.due.outputs.early }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          os='["ubuntu-latest", "windows-latest"]'
+          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] \
+            || { [ "$DUE" = true ] && [ "$EARLY" != true ]; }; then
+            os='["ubuntu-latest", "windows-latest", "macos-latest"]'
+          fi
+          echo "os=$os" >> "$GITHUB_OUTPUT"
+
   frontend:
     name: frontend
     runs-on: ubuntu-latest
@@ -28,11 +93,17 @@ jobs:
 
   backend:
     name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    needs: plan
+    # GitHub's arm64 machines have a queue that a release has stood in for an
+    # hour, and its Intel ones are free: what does not measure or install takes
+    # one of those, and a run started again takes the other kind.
+    runs-on: >-
+      ${{ matrix.os == 'macos-latest' && github.event_name != 'schedule'
+      && contains(fromJSON('["1", "3", "5"]'), github.run_attempt) && 'macos-26-intel' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux build deps (webkit2gtk for Tauri)
@@ -78,14 +149,16 @@ jobs:
 
   # The speed budgets are part of the gate: a red benchmark is a red build.
   # The report is kept as an artifact so a regression can be read, not only
-  # seen.
+  # seen, and travels with the release that was measured: the docs site reads it
+  # from there, so a page of numbers never outlives the build it describes.
   budgets:
     name: budgets (${{ matrix.os }})
+    needs: plan
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -103,6 +176,7 @@ jobs:
   # times, so it needs a display - Linux gets a virtual one.
   window-budgets:
     name: window budgets (${{ matrix.os }})
+    needs: plan
     runs-on: ${{ matrix.os }}
     # A start that hangs is stopped by the benchmark; this is the net under
     # that, well past a run that works (about ten minutes with the build).
@@ -110,7 +184,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux build deps (webkit2gtk for Tauri) and a display
@@ -155,11 +229,12 @@ jobs:
   # never knew, and that is no fault of the action.
   action:
     name: action (${{ matrix.os }})
+    needs: plan
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -213,11 +288,14 @@ jobs:
   # page carries them once installers are signed (v0.23).
   bundle:
     name: bundle (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    needs: plan
+    runs-on: >-
+      ${{ matrix.os == 'macos-latest' && github.event_name != 'schedule'
+      && contains(fromJSON('["1", "3", "5"]'), github.run_attempt) && 'macos-26-intel' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux build deps (webkit2gtk for Tauri)
@@ -247,3 +325,167 @@ jobs:
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/dmg/*.dmg
           if-no-files-found: error
+
+  # The CLI is what the release page carries. The window exists since v0.7, but
+  # its installers wait for signing (v0.23): an unsigned installer on the release
+  # page is one SmartScreen and Gatekeeper refuse.
+  cli:
+    name: cli (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.due == 'true'
+    runs-on: >-
+      ${{ matrix.os == 'macos-latest'
+      && contains(fromJSON('["1", "3", "5"]'), github.run_attempt) && 'macos-26-intel' || matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Name the target
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) target=x86_64-pc-windows-msvc ;;
+            Linux) target=x86_64-unknown-linux-gnu ;;
+            macOS) target=aarch64-apple-darwin ;;
+          esac
+          echo "TARGET=$target" >> "$GITHUB_ENV"
+          rustup toolchain install stable --profile minimal --no-self-update --target "$target"
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the furca CLI
+        shell: bash
+        run: cargo build --release -p furca --target "$TARGET"
+      # One top-level folder per archive, named like the archive: the installers
+      # in tools/ unpack it by that name.
+      - name: Pack the archive
+        shell: bash
+        run: |
+          name="furca-$TAG-$TARGET"
+          program=furca
+          if [ "$RUNNER_OS" = Windows ]; then program=furca.exe; fi
+          mkdir -p "$name" archives
+          cp "target/$TARGET/release/$program" "$name/"
+          # An arm64 program does not run on the Intel machine that built it.
+          if [ "$RUNNER_OS" != macOS ] || [ "$(uname -m)" = arm64 ]; then
+            test "$("$name/$program" --version)" = "furca $VERSION"
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a -tzip "archives/$name.zip" "$name" > /dev/null
+          else
+            tar -czf "archives/$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-${{ matrix.os }}
+          path: archives
+          if-no-files-found: error
+          retention-days: 7
+          # The archives are compressed already.
+          compression-level: 0
+
+  publish:
+    name: publish
+    needs: [plan, frontend, backend, docs, budgets, window-budgets, action, msrv, bundle, cli]
+    if: needs.plan.outputs.due == 'true' && github.repository == 'lacodda/furca'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # To start publish.yml and docs.yml.
+      actions: write
+    concurrency:
+      group: publish
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      EARLY: ${{ needs.plan.outputs.early }}
+    steps:
+      - uses: actions/checkout@v7
+      # A fix pushed while the release commit was still being built is a release
+      # of the same number: whichever is green first goes out.
+      - name: Is it still due
+        id: still
+        run: |
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
+            echo "::notice::$TAG went out from another run"
+          else
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v8
+        if: steps.still.outputs.due == 'true'
+        with:
+          path: built
+      - name: Gather the files of the page
+        if: steps.still.outputs.due == 'true'
+        run: |
+          mkdir page
+          cp built/cli-*/* page/
+          for measured in built/budgets-*; do
+            os="${measured#built/budgets-}"
+            case "$os" in
+              windows-latest) target=x86_64-pc-windows-msvc ;;
+              ubuntu-latest) target=x86_64-unknown-linux-gnu ;;
+              macos-latest) target=aarch64-apple-darwin ;;
+              *) echo "$os is no system furca is built for" >&2; exit 1 ;;
+            esac
+            cp "$measured/budgets.json" "page/budgets-$target.json"
+            cp "built/window-budgets-$os/budgets-window.json" "page/budgets-window-$target.json"
+          done
+          if [ "$EARLY" != true ]; then
+            # The program this very run built says what each channel offers now.
+            tar -xzf "page/furca-$TAG-x86_64-unknown-linux-gnu.tar.gz"
+            "./furca-$TAG-x86_64-unknown-linux-gnu/furca" release channels --with "$TAG" --json > page/channels.json
+          fi
+          ls -l page
+      # Cut from CHANGELOG.md as written, not rendered again from the commits.
+      - name: Write the release notes
+        if: steps.still.outputs.due == 'true'
+        run: |
+          awk -v heading="## [$VERSION]" '
+            index($0, heading) == 1 { inside = 1; next }
+            inside && /^## \[/ { exit }
+            inside { print }
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "CHANGELOG.md has no section for $VERSION" >&2
+            exit 1
+          fi
+      # A draft until every file is on it, whole: what the page says a file is
+      # has to be what was built. A draft an earlier attempt left is not a
+      # release, and goes.
+      - name: Lay out the release page
+        if: steps.still.outputs.due == 'true'
+        run: |
+          (cd page && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS . && cat SHA256SUMS)
+          gh release delete "$TAG" --yes 2> /dev/null || true
+          gh release create "$TAG" page/* --draft --prerelease="$EARLY" --target "$GITHUB_SHA" \
+            --title "furca $TAG" --notes-file release-notes.md
+          (cd page && sha256sum -- *) | sort > built.txt
+          gh release view "$TAG" --json assets \
+            --jq '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' | sort > shown.txt
+          diff built.txt shown.txt
+      - name: Tag the commit and put the release out
+        if: steps.still.outputs.due == 'true'
+        run: |
+          git -c user.name="$(git log -1 --format=%an)" -c user.email="$(git log -1 --format=%ae)" \
+            tag -a "$TAG" -m "$TAG"
+          git push origin "refs/tags/$TAG"
+          if [ "$EARLY" = true ]; then
+            gh release edit "$TAG" --draft=false --prerelease
+          else
+            gh release edit "$TAG" --draft=false --latest
+          fi
+      # A tag pushed with the workflow's own token starts nothing, so the
+      # registry is asked for by name. It stays in a workflow of its own:
+      # crates.io trusts publish.yml and no other file.
+      - name: Send the libraries to crates.io
+        if: steps.still.outputs.due == 'true' && env.EARLY != 'true'
+        run: gh workflow run publish.yml --ref "$TAG" -f tag="$TAG"
+      - name: Rebuild the docs with this release's budgets
+        if: steps.still.outputs.due == 'true' && env.EARLY != 'true'
+        run: gh workflow run docs.yml --ref main

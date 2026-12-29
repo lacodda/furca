@@ -499,13 +499,37 @@ fn the_cli_is_installed_by_the_scripts_only() {
     );
 }
 
-/// The installers unpack the folder the release workflow packs.
+/// CI puts the release out itself, once everything in it is green - and a job
+/// it does not wait for could be red without anybody knowing.
+#[test]
+fn the_release_waits_for_every_job_of_ci() {
+    let ci = read(".github/workflows/ci.yml");
+    let jobs: Vec<&str> = ci
+        .split_once("\njobs:\n")
+        .expect("ci.yml has jobs")
+        .1
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|name| !name.starts_with([' ', '#']))
+        .collect();
+    let (others, publish) = jobs.split_at(jobs.len() - 1);
+    assert_eq!(publish, ["publish"], "the release is the last job");
+    let waited: Vec<&str> = ci
+        .lines()
+        .find_map(|line| line.strip_prefix("    needs: [")?.strip_suffix(']'))
+        .expect("publish names what it waits for")
+        .split(", ")
+        .collect();
+    assert_eq!(waited, others);
+}
+
+/// The installers unpack the folder the release packs.
 #[test]
 fn the_installers_unpack_what_the_release_packs() {
-    let release = read(".github/workflows/release.yml");
+    let ci = read(".github/workflows/ci.yml");
     assert!(
-        release.contains(r#"name="furca-${tag}-${{ matrix.target }}""#),
-        "release.yml no longer packs a `furca-<tag>-<target>` folder"
+        ci.contains(r#"name="furca-$TAG-$TARGET""#),
+        "ci.yml no longer packs a `furca-<tag>-<target>` folder"
     );
     for target in [
         "x86_64-pc-windows-msvc",
@@ -513,8 +537,8 @@ fn the_installers_unpack_what_the_release_packs() {
         "aarch64-apple-darwin",
     ] {
         assert!(
-            release.contains(target),
-            "release.yml does not build {target}"
+            ci.contains(&format!("target={target} ;;")),
+            "ci.yml does not build {target}"
         );
     }
     let ps1 = read("tools/install.ps1");
