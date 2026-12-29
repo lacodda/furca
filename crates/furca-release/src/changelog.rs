@@ -6,12 +6,13 @@
 //! hand - is kept byte for byte: the line never regenerates a changelog
 //! whole, because a regenerated file loses what a person added to it.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use furca_core::Repository;
 use git_cliff_core::changelog::Changelog;
 use git_cliff_core::commit::{Commit, Signature};
-use git_cliff_core::config::Config;
+use git_cliff_core::config::{CommitParser, Config, GitConfig};
 use git_cliff_core::release::Release;
 
 use crate::error::Error;
@@ -35,11 +36,13 @@ pub(crate) fn section(
     config.changelog.footer = None;
 
     let mut commits = Vec::new();
+    let mut types = BTreeSet::new();
     let mut head = None;
     for commit in repo.history(since)? {
         let commit = commit?;
         head.get_or_insert_with(|| commit.id.clone());
         let message = repo.message(&commit.id)?;
+        types.extend(kind(&message).map(str::to_owned));
         let mut cliff = Commit::new(commit.id.clone(), message);
         cliff.author = Signature {
             name: Some(commit.author.name),
@@ -60,6 +63,8 @@ pub(crate) fn section(
         commits.reverse();
     }
 
+    name_groups(&mut config.git, &types)?;
+
     let release = Release {
         version: Some(tag.to_owned()),
         commits,
@@ -76,6 +81,50 @@ pub(crate) fn section(
     let mut out = Vec::new();
     changelog.generate(&mut out).map_err(cliff)?;
     Ok(String::from_utf8_lossy(&out).trim().to_owned())
+}
+
+/// The type of a conventional commit, as its author wrote it.
+fn kind(message: &str) -> Option<&str> {
+    let head = message.split(':').next()?;
+    let kind = head.split(['(', '!']).next()?;
+    (message.len() > head.len()
+        && !kind.is_empty()
+        && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    .then_some(kind)
+}
+
+/// Gives the commits no parser of the configuration takes a group with a
+/// name. git-cliff puts them in one called after the bare type, and the
+/// section then reads `### style` among Features and Bug Fixes. The parsers
+/// are asked in order, so what the configuration says of a type stands; one
+/// that leaves such commits out, or refuses them, is not touched.
+fn name_groups(git: &mut GitConfig, types: &BTreeSet<String>) -> Result<(), Error> {
+    if !git.conventional_commits || git.filter_commits || git.fail_on_unmatched_commit {
+        return Ok(());
+    }
+    for kind in types {
+        let group = match kind.as_str() {
+            "feat" => "Features".to_owned(),
+            "fix" => "Bug Fixes".to_owned(),
+            "perf" => "Performance".to_owned(),
+            "refactor" => "Refactoring".to_owned(),
+            "docs" => "Documentation".to_owned(),
+            "test" => "Testing".to_owned(),
+            "ci" => "CI".to_owned(),
+            "revert" => "Reverts".to_owned(),
+            other => {
+                let (first, rest) = other.split_at(1);
+                format!("{}{rest}", first.to_ascii_uppercase())
+            }
+        };
+        let parser: CommitParser = serde_json::from_value(serde_json::json!({
+            "message": format!(r"^{kind}(\(|!|:)"),
+            "group": group,
+        }))
+        .map_err(|e| Error::Changelog(e.to_string()))?;
+        git.commit_parsers.push(parser);
+    }
+    Ok(())
 }
 
 /// The repository's `cliff.toml`, or git-cliff's own default without one.
@@ -173,6 +222,47 @@ mod tests {
         assert!(!has_section("## 🎉 [2.15.0]\n", "2.15"));
         assert_eq!(section_number("### Features"), None);
         assert_eq!(section_number("## Unreleased"), None);
+    }
+
+    #[test]
+    fn a_type_is_read_from_a_conventional_header_only() {
+        assert_eq!(kind("style: line up"), Some("style"));
+        assert_eq!(kind("feat(core)!: walk"), Some("feat"));
+        assert_eq!(kind("Merge branch 'next'"), None);
+        assert_eq!(kind("a note: see below"), None);
+        assert_eq!(kind(": nothing"), None);
+        assert_eq!(kind(""), None);
+    }
+
+    #[test]
+    fn what_the_configuration_leaves_unnamed_gets_a_name() {
+        let types: BTreeSet<String> = ["feat", "style", "ci", "wip"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let groups = |config: &str| -> Vec<String> {
+            let mut config: Config = config.parse().expect("reads");
+            name_groups(&mut config.git, &types).expect("names");
+            config
+                .git
+                .commit_parsers
+                .iter()
+                .filter_map(|p| p.group.clone())
+                .collect()
+        };
+        assert_eq!(
+            groups(
+                "[git]\nconventional_commits = true\ncommit_parsers = [{ message = '^feat', group = 'New' }]\n"
+            ),
+            // The configuration's own word for a type comes first and wins.
+            ["New", "CI", "Features", "Style", "Wip"]
+        );
+        assert_eq!(
+            groups(
+                "[git]\nconventional_commits = true\nfilter_commits = true\ncommit_parsers = [{ message = '^feat', group = 'New' }]\n"
+            ),
+            ["New"]
+        );
     }
 
     const OLD: &str =

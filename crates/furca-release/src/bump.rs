@@ -122,9 +122,14 @@ pub(crate) fn take_back(root: &Path, touched: &[Touched]) -> Result<Vec<String>,
 
 /// The manifest fields of one file, all of one kind.
 fn rewrite_fields(text: &str, fields: &[&Field], to: &str) -> Result<String, String> {
-    if fields.iter().all(|f| f.place == Place::Json) {
-        let from = &fields[0].version;
-        return set_json_version(text, from, to);
+    if fields.iter().all(|f| matches!(f.place, Place::Json(_))) {
+        let mut out = text.to_owned();
+        for field in fields {
+            if let Place::Json(keys) = &field.place {
+                out = set_json(&out, keys, &field.version, to)?;
+            }
+        }
+        return Ok(out);
     }
     let mut doc: toml_edit::DocumentMut = text
         .parse()
@@ -141,7 +146,7 @@ fn rewrite_fields(text: &str, fields: &[&Field], to: &str) -> Result<String, Str
         match &field.place {
             Place::Toml(keys) => set_toml(doc.as_item_mut(), keys, &field.version, to)?,
             Place::Lock(name) => set_lock(&mut doc, name, &field.version, to)?,
-            Place::Json => return Err("mixes JSON and TOML fields".to_owned()),
+            Place::Json(_) => return Err("mixes JSON and TOML fields".to_owned()),
         }
     }
     Ok(doc.to_string())
@@ -201,60 +206,86 @@ fn set_string(value: &mut toml_edit::Value, from: &str, to: &str) -> Result<(), 
     }
 }
 
-/// Replaces the top-level `"version"` of a JSON document, touching nothing
-/// but the characters between its quotes.
-fn set_json_version(text: &str, from: &str, to: &str) -> Result<String, String> {
+/// Replaces the string at `keys` of a JSON document, touching nothing but the
+/// characters between its quotes.
+fn set_json(text: &str, keys: &[String], from: &str, to: &str) -> Result<String, String> {
+    let named = keys.join(".");
     let bytes = text.as_bytes();
-    // The container at each depth: `true` for an object.
-    let mut stack: Vec<bool> = Vec::new();
+    // The key each open object is at; `None` for a list, which no key path
+    // goes through.
+    let mut open: Vec<Option<&str>> = Vec::new();
     let mut expecting_key = false;
     let mut at = 0;
     while at < bytes.len() {
         match bytes[at] {
             b'"' => {
                 let end = string_end(bytes, at).ok_or("has a string that never closes")?;
-                let is_key = stack.len() == 1 && expecting_key;
-                if is_key && &text[at + 1..end] == "version" {
-                    let mut value = skip_space(bytes, end + 1);
-                    if bytes.get(value) != Some(&b':') {
-                        return Err("has a \"version\" key without a value".to_owned());
+                if expecting_key {
+                    expecting_key = false;
+                    if let Some(key) = open.last_mut() {
+                        *key = Some(&text[at + 1..end]);
                     }
-                    value = skip_space(bytes, value + 1);
-                    if bytes.get(value) != Some(&b'"') {
-                        return Err("has a \"version\" that is not a string".to_owned());
+                    let here = open.len() == keys.len()
+                        && open.iter().zip(keys).all(|(at, key)| *at == Some(key));
+                    if here {
+                        return replace(text, end + 1, keys, from, to);
                     }
-                    let close = string_end(bytes, value).ok_or("has a string that never closes")?;
-                    let now = &text[value + 1..close];
-                    if now != from {
-                        return Err(format!("says \"version\": \"{now}\", not {from}"));
-                    }
-                    let out = format!("{}{to}{}", &text[..value + 1], &text[close..]);
-                    let check: serde_json::Value = serde_json::from_str(&out)
-                        .map_err(|e| format!("would not be valid JSON after the bump: {e}"))?;
-                    if check.get("version").and_then(|v| v.as_str()) != Some(to) {
-                        return Err("would not carry the new version after the bump".to_owned());
-                    }
-                    return Ok(out);
                 }
-                expecting_key = false;
                 at = end + 1;
                 continue;
             }
             b'{' => {
-                stack.push(true);
-                expecting_key = stack.len() == 1;
+                open.push(Some(""));
+                expecting_key = true;
             }
-            b'[' => stack.push(false),
+            b'[' => {
+                open.push(None);
+                expecting_key = false;
+            }
             b'}' | b']' => {
-                stack.pop();
+                open.pop();
+                expecting_key = false;
             }
-            b',' => expecting_key = stack.len() == 1 && stack.last() == Some(&true),
-            b':' => expecting_key = false,
+            b',' => expecting_key = matches!(open.last(), Some(Some(_))),
             _ => {}
         }
         at += 1;
     }
-    Err("has no top-level \"version\"".to_owned())
+    Err(format!("has no `{named}` any more"))
+}
+
+/// Replaces the string value of the key that ends at `after`, `keys` of the
+/// document, and reads the document back before it counts.
+fn replace(
+    text: &str,
+    after: usize,
+    keys: &[String],
+    from: &str,
+    to: &str,
+) -> Result<String, String> {
+    let named = keys.join(".");
+    let bytes = text.as_bytes();
+    let colon = skip_space(bytes, after);
+    if bytes.get(colon) != Some(&b':') {
+        return Err(format!("has a `{named}` without a value"));
+    }
+    let value = skip_space(bytes, colon + 1);
+    if bytes.get(value) != Some(&b'"') {
+        return Err(format!("has a `{named}` that is not a string"));
+    }
+    let close = string_end(bytes, value).ok_or("has a string that never closes")?;
+    let now = &text[value + 1..close];
+    if now != from {
+        return Err(format!("says `{named}` is {now}, not {from}"));
+    }
+    let out = format!("{}{to}{}", &text[..value + 1], &text[close..]);
+    let read: serde_json::Value = serde_json::from_str(&out)
+        .map_err(|e| format!("would not be valid JSON after the bump: {e}"))?;
+    let read = keys.iter().try_fold(&read, |value, key| value.get(key));
+    if read.and_then(|v| v.as_str()) != Some(to) {
+        return Err(format!("would not carry the new `{named}` after the bump"));
+    }
+    Ok(out)
 }
 
 /// The index of the quote that closes the string opening at `open`.
@@ -361,15 +392,31 @@ mod tests {
     }
 
     #[test]
-    fn only_the_top_level_json_version_moves() {
+    fn only_the_json_version_named_moves() {
+        let set = |text: &str, keys: &[&str], from: &str| {
+            let keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
+            set_json(text, &keys, from, "0.4.0")
+        };
         let text = "{\r\n  \"name\": \"furca\",\r\n  \"engines\": { \"version\": \"0.3.0\" },\r\n  \"list\": [\"version\", {\"version\": \"0.3.0\"}],\r\n  \"version\"  :  \"0.3.0\",\r\n  \"tail\": 1\r\n}\r\n";
-        let out = set_json_version(text, "0.3.0", "0.4.0").expect("rewrites");
+        let out = set(text, &["version"], "0.3.0").expect("rewrites");
         assert_eq!(
             out,
             text.replace("\"version\"  :  \"0.3.0\"", "\"version\"  :  \"0.4.0\"")
         );
-        assert!(set_json_version(text, "0.2.0", "0.4.0").is_err());
-        assert!(set_json_version("{\"name\": \"x\"}", "0.3.0", "0.4.0").is_err());
+        assert!(set(text, &["version"], "0.2.0").is_err());
+        assert!(set("{\"name\": \"x\"}", &["version"], "0.3.0").is_err());
+
+        // A dependency of the same name stands in two tables, and in a table
+        // of the same name inside another object.
+        let text = r#"{"a": {"dependencies": {"tool": "0.3.0"}}, "dependencies": {"left": "1.0.0", "tool": "0.3.0"}, "devDependencies": {"tool": "0.3.0"}}"#;
+        assert_eq!(
+            set(text, &["dependencies", "tool"], "0.3.0").expect("rewrites"),
+            r#"{"a": {"dependencies": {"tool": "0.3.0"}}, "dependencies": {"left": "1.0.0", "tool": "0.4.0"}, "devDependencies": {"tool": "0.3.0"}}"#
+        );
+        assert_eq!(
+            set(text, &["dependencies", "right"], "0.3.0"),
+            Err("has no `dependencies.right` any more".to_owned())
+        );
     }
 
     fn mention(line: usize, column: usize, text: &str, version: &str) -> Mention {

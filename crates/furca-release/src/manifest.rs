@@ -40,8 +40,8 @@ pub struct Field {
     /// The file, relative to the root, with `/` separators.
     pub path: String,
     /// The key, dotted: `workspace.package.version`,
-    /// `dependencies.furca-core.version`, `version`, or for a lockfile
-    /// `package.furca-core.version`.
+    /// `dependencies.furca-core.version`, `version`, `dependencies.furca`, or
+    /// for a lockfile `package.furca-core.version`.
     pub key: String,
     /// The value as written.
     pub version: String,
@@ -58,8 +58,8 @@ pub(crate) enum Place {
     Toml(Vec<String>),
     /// The `[[package]]` entry of a workspace member in a `Cargo.lock`.
     Lock(String),
-    /// The top-level `"version"` of a JSON document.
-    Json,
+    /// A key path in a JSON document.
+    Json(Vec<String>),
 }
 
 /// What a set of manifests says, and what could not be read from it.
@@ -85,6 +85,11 @@ pub struct Versions {
 /// release leaves it alone, with every dependency on it and its entry in the
 /// lockfile. One the release publishes - `published` says which, by manifest -
 /// or whose manifest is listed by name is the product's after all.
+///
+/// Among the JSON manifests a dependency on another one of them, written as
+/// an exact version, is the same number: a package that wraps the one beside
+/// it asks for the wrapper of its own release. A range, an alias or
+/// `workspace:*` says something else and stays.
 pub fn versions(
     root: &Path,
     manifests: &[String],
@@ -93,6 +98,7 @@ pub fn versions(
 ) -> Result<Versions, Error> {
     let mut out = Versions::default();
     let carried = |path: &str| published(path) || manifests.iter().any(|m| m == path);
+    let mut packages = Vec::new();
     for manifest in manifests {
         match Kind::of(manifest) {
             Some(Kind::Cargo) => cargo_versions(root, manifest, &carried, tracked, &mut out)?,
@@ -103,18 +109,53 @@ pub fn versions(
                         path: manifest.clone(),
                         key: "version".to_owned(),
                         version: version.to_owned(),
-                        place: Place::Json,
+                        place: Place::Json(vec!["version".to_owned()]),
                     }),
                     None => out
                         .problems
                         .push(format!("`{manifest}` has no top-level \"version\"")),
                 }
+                packages.push((manifest, value));
             }
             // Config::load has already refused these.
             None => {}
         }
     }
+    json_pins(&packages, &mut out);
     Ok(out)
+}
+
+/// The dependencies of the JSON manifests on one another that pin an exact
+/// version.
+fn json_pins(packages: &[(&String, serde_json::Value)], out: &mut Versions) {
+    const KINDS: [&str; 4] = [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+    ];
+    let names: Vec<&str> = packages
+        .iter()
+        .filter_map(|(_, package)| package.get("name")?.as_str())
+        .collect();
+    for (manifest, package) in packages {
+        for kind in KINDS {
+            let pins = package.get(kind).and_then(|d| d.as_object());
+            for (name, version) in pins.into_iter().flatten() {
+                let Some(version) = version.as_str() else {
+                    continue;
+                };
+                if names.contains(&name.as_str()) && semver::Version::parse(version).is_ok() {
+                    out.fields.push(Field {
+                        path: (*manifest).clone(),
+                        key: format!("{kind}.{name}"),
+                        version: version.to_owned(),
+                        place: Place::Json(vec![kind.to_owned(), name.clone()]),
+                    });
+                }
+            }
+        }
+    }
 }
 
 fn cargo_versions(
