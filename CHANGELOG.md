@@ -8,6 +8,21 @@ last release, which follow [Conventional Commits](https://www.conventionalcommit
 $ git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
 ```
 
+## [0.21.0] - 2026-12-29
+
+### CI
+- Release furca in the run that checked it
+
+### Documentation
+- Say what a release does for CI, `next` and updaters
+
+### Features
+- Wait through what says nothing of the commit
+- Move JSON pins with a release and name every group
+- Release the commit that was pushed, and give one up
+- Ask what a repository holds that is nowhere else
+- Add early builds, update channels and free numbers
+
 ## [0.20.0] - 2026-12-10
 
 ### Bug Fixes
