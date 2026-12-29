@@ -592,6 +592,67 @@ fn push_sends_the_branch_and_checks_refuse_a_remote_that_is_no_forge() {
     }
 }
 
+/// A workflow's step reads the answer from its outputs, and a commit that is no
+/// release does not fail it.
+#[test]
+fn release_due_answers_the_workflow_it_runs_in() {
+    let dir = released_project();
+    let origin = dir.path().join("origin.git");
+    let origin = origin.to_str().expect("utf-8");
+    git(
+        dir.path(),
+        &["init", "--quiet", "--bare", "-b", "main", origin],
+    );
+    git(dir.path(), &["remote", "add", "origin", origin]);
+    git(dir.path(), &["push", "--quiet", "origin", "main", "v0.1.0"]);
+    let due = |event: &str| {
+        let outputs = dir.path().join(format!("{event}.outputs"));
+        let output = Command::new(env!("CARGO_BIN_EXE_furca"))
+            .args(["release", "due", "-C"])
+            .arg(dir.path())
+            .env("GITHUB_EVENT_NAME", event)
+            .env("GITHUB_REF_NAME", "main")
+            .env("GITHUB_OUTPUT", &outputs)
+            .output()
+            .expect("furca runs");
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        (
+            String::from_utf8(output.stdout).expect("utf-8"),
+            std::fs::read_to_string(&outputs).expect("the outputs"),
+        )
+    };
+    let (said, outputs) = due("push");
+    assert_eq!(
+        said.trim(),
+        "plan-fixture nothing to put out: v0.1.0 is out"
+    );
+    assert_eq!(
+        outputs,
+        "due=false\nversion=0.1.0\ntag=v0.1.0\nearly=false\n"
+    );
+
+    let manifest = std::fs::read_to_string(dir.path().join("Cargo.toml")).expect("a manifest");
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        manifest.replace("0.1.0", "0.2.0"),
+    )
+    .expect("write");
+    git(dir.path(), &["add", "Cargo.toml"]);
+    git(
+        dir.path(),
+        &["commit", "--quiet", "-m", "chore(release): v0.2.0"],
+    );
+    let (said, outputs) = due("push");
+    assert_eq!(said.trim(), "plan-fixture v0.2.0 goes out from this commit");
+    let expected = "due=true\nversion=0.2.0\ntag=v0.2.0\nearly=false\n";
+    assert!(outputs.ends_with(expected), "{outputs}");
+    let (said, _) = due("schedule");
+    assert_eq!(
+        said.trim(),
+        "plan-fixture nothing to put out: a schedule puts nothing out"
+    );
+}
+
 #[test]
 fn release_verify_needs_a_forge_and_says_why_it_has_none() {
     let dir = released_project();

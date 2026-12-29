@@ -17,9 +17,14 @@ export type Plan = { project: string,
  */
 released: string | null, proposed: Proposal | null, 
 /**
- * The stage the record says is being built.
+ * The stage the record says goes out next. An early build closes none.
  */
 stage: Stage | null, 
+/**
+ * The other stages that are assembled: they go out in this release too,
+ * under its number.
+ */
+together: Array<Stage>, 
 /**
  * Commits since the last release, newest first.
  */

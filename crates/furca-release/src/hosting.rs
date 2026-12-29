@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::channels::Listed;
 use crate::config::Provider;
 use crate::patience::Unanswered;
 
@@ -97,6 +98,10 @@ impl State {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Page {
     pub draft: bool,
+    /// It is marked as an early build: the forge does not offer it as the
+    /// latest release.
+    #[serde(default)]
+    pub prerelease: bool,
     /// The names of the files attached to it.
     pub assets: Vec<String>,
     pub url: String,
@@ -142,8 +147,19 @@ pub trait Forge {
     /// that is out is never touched.
     fn drop_drafts(&self, tag: &str) -> Result<usize, Unanswered>;
 
+    /// The newest releases the repository has, a hundred at most, drafts among
+    /// them when the forge shows them to furca.
+    fn releases(&self) -> Result<Vec<Listed>, Unanswered>;
+
+    /// Puts the file `name` on the release page of `tag`, in place of the one
+    /// it may have under that name.
+    fn attach(&self, tag: &str, name: &str, bytes: &[u8]) -> Result<(), Unanswered>;
+
     /// Where a person sees the repository's runs.
     fn actions_url(&self) -> String;
+
+    /// Where a person sees the release page of `tag`, once it is out.
+    fn page_url(&self, tag: &str) -> String;
 
     /// How often a wait may ask this forge.
     fn pace(&self) -> Pace;
@@ -355,6 +371,28 @@ impl Http {
         self.get(&format!("{}/releases/tags/{tag}", self.repo_path()))
     }
 
+    fn asset_url(&self, id: u64) -> String {
+        format!(
+            "{}{}/releases/assets/{id}",
+            self.place.api(),
+            self.repo_path()
+        )
+    }
+
+    /// Takes the file `id`, called `name`, off its release page.
+    fn drop_asset(&self, id: u64, name: &str) -> Result<(), Unanswered> {
+        let label = self.place.provider.label();
+        let answer = self
+            .headed(self.agent.delete(self.asset_url(id)), "application/json")
+            .call()
+            .map_err(|e| Unanswered::from_client(&format!("{label} did not answer"), &e))?;
+        match answer.status().as_u16() {
+            // Gone already is as good.
+            200..=299 | 404 => Ok(()),
+            _ => Err(self.refused(&answer, &format!("taking the old {name} away"))),
+        }
+    }
+
     /// Whether GitHub gave the job `id` up for want of a machine: it says so
     /// in a note on the job and nowhere else.
     fn had_no_machine(&self, id: u64) -> Result<bool, Unanswered> {
@@ -488,7 +526,8 @@ impl Forge for Http {
 
     fn page(&self, tag: &str) -> Result<Option<Page>, Unanswered> {
         Ok(self.page_of(tag)?.map(|body| Page {
-            draft: body.get("draft").and_then(|d| d.as_bool()).unwrap_or(false),
+            draft: flag(&body, "draft"),
+            prerelease: flag(&body, "prerelease"),
             assets: body
                 .get("assets")
                 .and_then(|a| a.as_array())
@@ -608,12 +647,118 @@ impl Forge for Http {
         Ok(dropped)
     }
 
+    fn releases(&self) -> Result<Vec<Listed>, Unanswered> {
+        let list = self
+            .get(&format!(
+                "{}/releases?per_page=100&limit=50",
+                self.repo_path()
+            ))?
+            .unwrap_or_default();
+        Ok(list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|release| Listed {
+                tag: text(release, "tag_name"),
+                draft: flag(release, "draft"),
+                prerelease: flag(release, "prerelease"),
+                url: text(release, "html_url"),
+            })
+            .collect())
+    }
+
+    fn attach(&self, tag: &str, name: &str, bytes: &[u8]) -> Result<(), Unanswered> {
+        let label = self.place.provider.label();
+        if self.place.provider != Provider::Github {
+            return Err(Unanswered::refusal(format!(
+                "furca puts files on a release page of GitHub only; put {name} on the page of {tag} by hand"
+            )));
+        }
+        if self.token.is_none() {
+            return Err(Unanswered::refusal(format!(
+                "{label} takes no anonymous write; give it a token"
+            )));
+        }
+        let page = self
+            .page_of(tag)?
+            .ok_or_else(|| Unanswered::refusal(format!("{tag} has no release page")))?;
+        // The address of a page's uploads, less the template of its question:
+        // `https://uploads.github.com/.../assets{?name,label}`.
+        let upload = text(&page, "upload_url");
+        let upload = upload.split('{').next().unwrap_or_default();
+        // Two files of one name cannot be, and between taking the old one away
+        // and a new one coming in whole there would be none: the new one comes
+        // in beside it and takes its name at the end.
+        let beside = format!("next-{name}");
+        for old in assets_called(&page, &beside) {
+            self.drop_asset(old, &beside)?;
+        }
+        let answer = self
+            .headed(
+                self.agent.post(format!("{upload}?name={beside}")),
+                "application/json",
+            )
+            .header("Content-Type", "application/octet-stream")
+            .send(bytes)
+            .map_err(|e| Unanswered::from_client(&format!("{label} did not answer"), &e))?;
+        let mut answer = match answer.status().as_u16() {
+            201 => answer,
+            code @ (401 | 403 | 404) => {
+                return Err(Unanswered::refusal(format!(
+                    "{label} refused to put {name} on the page of {tag} ({code}): can the token write releases?"
+                )));
+            }
+            _ => return Err(self.refused(&answer, &format!("{name} on the page of {tag}"))),
+        };
+        let sent: serde_json::Value = answer
+            .body_mut()
+            .read_json()
+            .map_err(|e| Unanswered::passing(format!("{label} sent what is not JSON: {e}")))?;
+        let id = sent
+            .get("id")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| Unanswered::refusal(format!("{label} names no id for {name}")))?;
+        for old in assets_called(&page, name) {
+            self.drop_asset(old, name)?;
+        }
+        let renamed = self
+            .headed(self.agent.patch(self.asset_url(id)), "application/json")
+            .send_json(serde_json::json!({ "name": name }))
+            .map_err(|e| Unanswered::from_client(&format!("{label} did not answer"), &e))?;
+        match renamed.status().as_u16() {
+            200 => Ok(()),
+            _ => Err(self.refused(&renamed, &format!("naming {name} on the page of {tag}"))),
+        }
+    }
+
     fn actions_url(&self) -> String {
         format!(
             "{}/{}/{}/actions",
             self.place.web, self.place.owner, self.place.repo
         )
     }
+
+    fn page_url(&self, tag: &str) -> String {
+        format!(
+            "{}/{}/{}/releases/tag/{tag}",
+            self.place.web, self.place.owner, self.place.repo
+        )
+    }
+}
+
+fn flag(value: &serde_json::Value, key: &str) -> bool {
+    value.get(key).and_then(|v| v.as_bool()) == Some(true)
+}
+
+/// The ids of the files called `name` on a release page.
+fn assets_called(page: &serde_json::Value, name: &str) -> Vec<u64> {
+    page.get("assets")
+        .and_then(|a| a.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|asset| text(asset, "name") == name)
+        .filter_map(|asset| asset.get("id")?.as_u64())
+        .collect()
 }
 
 fn text(value: &serde_json::Value, key: &str) -> String {
@@ -629,10 +774,7 @@ fn drafts_for(list: &serde_json::Value, tag: &str) -> Vec<u64> {
     list.as_array()
         .into_iter()
         .flatten()
-        .filter(|release| {
-            text(release, "tag_name") == tag
-                && release.get("draft").and_then(|d| d.as_bool()) == Some(true)
-        })
+        .filter(|release| text(release, "tag_name") == tag && flag(release, "draft"))
         .filter_map(|release| release.get("id")?.as_u64())
         .collect()
 }

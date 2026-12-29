@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use furca_core::Repository;
 use semver::Version;
 use serde::Serialize;
 
@@ -33,7 +34,15 @@ pub struct Stage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reading {
     Read {
+        /// The stage that goes out next: the first one assembled, or the one
+        /// being built.
         stage: Stage,
+        /// The stages after it that are assembled too. What is built is on the
+        /// branch, so they go out in the same release, under its number.
+        together: Vec<Stage>,
+        /// The version being built beside the stable line, when the record
+        /// has one: what early builds lead to.
+        milestone: Option<Version>,
     },
     /// Nothing to read, and why: no rigger, an unknown project, a project
     /// recorded at another path.
@@ -52,6 +61,9 @@ pub struct Shipped {
     pub installed: bool,
     /// The run deployed it, and the deploy said so.
     pub deployed: bool,
+    /// The record's stages that went out in it, first to last, by the numbers
+    /// the record gave them - which need not be the release's own.
+    pub stages: Vec<Version>,
     /// One line on how it went.
     pub text: String,
 }
@@ -67,9 +79,10 @@ pub struct Kept {
 pub trait Record {
     fn read(&self, name: &str, root: &Path) -> Reading;
 
-    /// Writes that `shipped` went out. `Err` says why nothing was written:
-    /// no rigger here, a project the record does not keep at `root`.
-    fn shipped(&self, name: &str, root: &Path, shipped: &Shipped) -> Result<(), String>;
+    /// Writes that `shipped` went out, and that its stages went out in it.
+    /// Returns what it did to the stages, in lines. `Err` says why nothing was
+    /// written: no rigger here, a project the record does not keep at `root`.
+    fn shipped(&self, name: &str, root: &Path, shipped: &Shipped) -> Result<Vec<String>, String>;
 
     /// Writes that a release was given up, in a line of its own. `Err` as in
     /// [`Record::shipped`].
@@ -89,15 +102,33 @@ impl Record for Rigger {
             Err(why) => return Reading::Absent(why),
         };
         match stage(&version) {
-            Some(stage) => Reading::Read { stage },
+            Some(stage) => {
+                // A rigger without the list names one stage, as it always did.
+                let plan = rigger(&["version", "list", name, "--json"]).unwrap_or_default();
+                Reading::Read {
+                    together: assembled(&plan, &stage),
+                    milestone: milestone(&plan),
+                    stage,
+                }
+            }
             None => Reading::Absent(format!(
                 "the record's stage for `{name}` names no version furca can read"
             )),
         }
     }
 
-    fn shipped(&self, name: &str, root: &Path, shipped: &Shipped) -> Result<(), String> {
+    fn shipped(&self, name: &str, root: &Path, shipped: &Shipped) -> Result<Vec<String>, String> {
         self.here(name, root)?;
+        // Before the release is written down: a stage is given a number, or
+        // made part of another, while neither of them is out.
+        let mut lines = Vec::new();
+        for call in regrouping(name, &shipped.tag, &shipped.stages) {
+            let args: Vec<&str> = call.args.iter().map(String::as_str).collect();
+            lines.push(match rigger(&args) {
+                Ok(_) => call.done,
+                Err(why) => format!("{why}; by hand: `rigger {}`", call.args.join(" ")),
+            });
+        }
         let mut args = vec![
             "note",
             name,
@@ -122,7 +153,7 @@ impl Record for Rigger {
         if !shipped.text.is_empty() {
             args.push(shipped.text.as_str());
         }
-        rigger(&args).map(drop)
+        rigger(&args).map(|_| lines)
     }
 
     fn given_up(&self, name: &str, root: &Path, line: &str) -> Result<(), String> {
@@ -148,7 +179,7 @@ impl Rigger {
             .get("path")
             .and_then(|p| p.as_str())
             .unwrap_or_default();
-        if same_place(Path::new(recorded), root) {
+        if same_place(Path::new(recorded), root) || same_repository(Path::new(recorded), root) {
             Ok(project)
         } else {
             Err(format!(
@@ -156,6 +187,77 @@ impl Rigger {
             ))
         }
     }
+}
+
+/// One thing rigger is asked to do to a stage, and what to say once it has.
+#[derive(Debug, PartialEq, Eq)]
+struct Call {
+    args: Vec<String>,
+    done: String,
+}
+
+/// What makes the record's `stages` one release under `tag`: the first takes
+/// the tag's number unless one of them has it, and the others become part of
+/// it.
+fn regrouping(project: &str, tag: &str, stages: &[Version]) -> Vec<Call> {
+    let names: Vec<String> = stages.iter().map(crate::version::tag).collect();
+    let Some(first) = names.first() else {
+        return Vec::new();
+    };
+    let mut calls = Vec::new();
+    let carrier = if names.iter().any(|name| name == tag) {
+        tag
+    } else {
+        let args = ["version", "move", project, first, tag, "--shift", "--json"];
+        calls.push(Call {
+            args: args.map(str::to_owned).to_vec(),
+            done: format!("the record's {first} is {tag} now"),
+        });
+        first
+    };
+    let others: Vec<String> = names.iter().filter(|n| *n != carrier).cloned().collect();
+    if !others.is_empty() {
+        let mut args = vec!["version".to_owned(), "fold".to_owned(), project.to_owned()];
+        args.extend(others.iter().cloned());
+        args.extend(["--into".to_owned(), tag.to_owned(), "--json".to_owned()]);
+        calls.push(Call {
+            args,
+            done: format!("the record has {} as part of {tag}", others.join(", ")),
+        });
+    }
+    calls
+}
+
+/// Reads the stages out of `rigger version list --json` that are assembled and
+/// not out, `stage` aside. The milestone built beside the stable line is not
+/// one of them, however far it got: it goes out from a branch of its own.
+fn assembled(json: &serde_json::Value, stage: &Stage) -> Vec<Stage> {
+    waiting(json)
+        .filter(|v| is(v, "assembled") && !is(v, "alpha"))
+        .filter_map(self::stage)
+        .filter(|other| other.version != stage.version)
+        .collect()
+}
+
+/// Reads the milestone early builds are made of out of the same list.
+fn milestone(json: &serde_json::Value) -> Option<Version> {
+    waiting(json)
+        .filter(|v| is(v, "alpha"))
+        .find_map(self::stage)
+        .map(|stage| stage.version)
+}
+
+/// The versions of the list that are not out.
+fn waiting(json: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
+    json.get("versions")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|v| v.get("shipped_at").is_none_or(serde_json::Value::is_null))
+}
+
+fn is(version: &serde_json::Value, key: &str) -> bool {
+    version.get(key).and_then(|b| b.as_bool()) == Some(true)
 }
 
 /// Reads the stage out of `rigger version show --json`, whose shape rigger
@@ -246,6 +348,16 @@ pub(crate) fn same_place(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Whether two directories are worktrees of one repository: the branch of
+/// early builds is mostly checked out beside the other, and is the same
+/// project.
+fn same_repository(a: &Path, b: &Path) -> bool {
+    match (Repository::open(a), Repository::open(b)) {
+        (Ok(a), Ok(b)) => same_place(a.common_dir(), b.common_dir()),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +388,63 @@ mod tests {
         assert_eq!(stage_version("v1..2"), None);
 
         assert_eq!(stage(&serde_json::json!({ "version": "next" })), None);
+    }
+
+    #[test]
+    fn stages_with_nothing_left_but_a_release_go_out_together() {
+        let first = Stage {
+            version: Version::new(0, 6, 0),
+            title: "Search".to_owned(),
+        };
+        let version = |number: &str, assembled: bool, alpha: bool, shipped: Option<&str>| {
+            serde_json::json!({
+                "version": number, "title": "x", "assembled": assembled,
+                "alpha": alpha, "shipped_at": shipped,
+            })
+        };
+        let plan = serde_json::json!({ "versions": [
+            version("v0.5.0", true, false, Some("2026-10-01")),
+            version("v0.6.0", true, false, None),
+            version("v0.7.0", true, false, None),
+            version("v0.8.0", false, false, None),
+            version("v1.0.0", true, true, None),
+        ]});
+        let together: Vec<Version> = assembled(&plan, &first)
+            .into_iter()
+            .map(|s| s.version)
+            .collect();
+        assert_eq!(together, [Version::new(0, 7, 0)]);
+        assert_eq!(milestone(&plan), Some(Version::new(1, 0, 0)));
+        // A rigger that has no such list.
+        assert!(assembled(&serde_json::Value::Null, &first).is_empty());
+        assert_eq!(milestone(&serde_json::Value::Null), None);
+    }
+
+    #[test]
+    fn the_record_is_told_what_number_its_stages_went_out_under() {
+        let calls = |tag: &str, stages: &[(u64, u64, u64)]| -> Vec<String> {
+            let stages: Vec<Version> = stages
+                .iter()
+                .map(|(a, b, c)| Version::new(*a, *b, *c))
+                .collect();
+            regrouping("demo", tag, &stages)
+                .iter()
+                .map(|call| call.args.join(" "))
+                .collect()
+        };
+        assert!(calls("v0.6.0", &[]).is_empty(), "a patch between stages");
+        assert!(calls("v0.6.0", &[(0, 6, 0)]).is_empty());
+        assert_eq!(
+            calls("v0.6.0", &[(0, 6, 0), (0, 7, 0), (0, 8, 0)]),
+            ["version fold demo v0.7.0 v0.8.0 --into v0.6.0 --json"]
+        );
+        assert_eq!(
+            calls("v0.6.0", &[(0, 7, 0), (0, 8, 0)]),
+            [
+                "version move demo v0.7.0 v0.6.0 --shift --json",
+                "version fold demo v0.8.0 --into v0.6.0 --json"
+            ]
+        );
     }
 
     #[test]

@@ -22,6 +22,13 @@ impl Repository {
     /// branch, an id. Without it the whole history is read. A repository
     /// without commits yields nothing.
     pub fn history(&self, since: Option<&str>) -> Result<History<'_>, Error> {
+        self.history_beyond(since.as_slice())
+    }
+
+    /// The history of `HEAD` without what any of `told` can reach: what a
+    /// release on a branch of its own has to tell, when the releases of the
+    /// other line have told a part of it already.
+    pub fn history_beyond(&self, told: &[&str]) -> Result<History<'_>, Error> {
         let head = self.inner.head().map_err(wrap(Error::Head))?;
         let Some(head) = head.id() else {
             return Ok(History {
@@ -30,8 +37,8 @@ impl Repository {
             });
         };
         let mut hidden = Vec::new();
-        if let Some(since) = since {
-            hidden.push(self.resolve(since)?);
+        for told in told {
+            hidden.push(self.resolve(told)?);
         }
         let walk = self
             .inner

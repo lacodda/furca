@@ -9,7 +9,7 @@ use std::path::Path;
 use semver::Version;
 use serde::Serialize;
 
-use crate::config::Registry;
+use crate::config::{Package, Registry};
 use crate::error::Error;
 use crate::hosting::Forge;
 use crate::install::{self, InstallTo, Machine, Order};
@@ -39,8 +39,9 @@ pub struct Verified {
     pub project: String,
     pub tag: String,
     pub version: Version,
-    /// `page`, `registries`, `links`; with an install check, also
-    /// `installer`, `found`, `version`, `build` and `aliases`.
+    /// `page`, `registries`, `links`, and `channels` where the page carries
+    /// the list of them; with an install check, also `installer`, `found`,
+    /// `version`, `build` and `aliases`.
     pub checks: Vec<Check>,
     /// No check fails.
     pub ok: bool,
@@ -65,11 +66,12 @@ impl Release {
     pub fn verify(&self, tag: &str, shops: &Shops) -> Result<Verified, Error> {
         let version = version::from_tag(tag)
             .ok_or_else(|| Error::Config(vec![format!("`{tag}` is not a release tag (vX.Y.Z)")]))?;
-        let checks = vec![
+        let mut checks = vec![
             self.page_check(tag, &version, shops.forge),
             self.registries_held(&version, shops.registries),
             self.links_check(shops.web)?,
         ];
+        checks.extend(self.channels_check(shops.forge));
         Ok(Verified {
             project: self.config.project.name.clone(),
             tag: tag.to_owned(),
@@ -135,6 +137,21 @@ impl Release {
                 vec![page.url],
             );
         }
+        // An early build that is not marked is what everybody is offered as the
+        // latest release, and a stable one that is marked is offered to nobody.
+        let early = version::is_early(version);
+        if page.prerelease != early {
+            return check(
+                "page",
+                Status::Fail,
+                if early {
+                    format!("the release page of {tag} is not marked as a pre-release")
+                } else {
+                    format!("the release page of {tag} is marked as a pre-release")
+                },
+                vec![page.url],
+            );
+        }
         let Some(listed) = &self.config.page else {
             return check(
                 "page",
@@ -147,8 +164,9 @@ impl Release {
                 ],
             );
         };
-        let missing: Vec<String> = listed
-            .names(tag, version)
+        let wanted = listed.names(tag, version);
+        let count = wanted.len();
+        let missing: Vec<String> = wanted
             .into_iter()
             .filter(|name| !page.assets.contains(name))
             .map(|name| format!("missing: {name}"))
@@ -159,7 +177,7 @@ impl Release {
                 Status::Pass,
                 format!(
                     "out with every file release.toml lists ({} of {})",
-                    listed.assets.len(),
+                    count,
                     page.assets.len()
                 ),
                 vec![page.url],
@@ -176,13 +194,27 @@ impl Release {
         }
     }
 
+    /// The packages `version` is published in: every one of them, or none for
+    /// an early build.
+    pub(crate) fn packages_of(&self, version: &Version) -> &[Package] {
+        if version::is_early(version) {
+            &[]
+        } else {
+            &self.config.package
+        }
+    }
+
     /// Every package's registry holds `version`.
     pub(crate) fn registries_held(&self, version: &Version, registries: &dyn Registries) -> Check {
-        if self.config.package.is_empty() {
+        if self.packages_of(version).is_empty() {
             return check(
                 "registries",
                 Status::Pass,
-                "nothing is published to a registry".to_owned(),
+                if self.config.package.is_empty() {
+                    "nothing is published to a registry".to_owned()
+                } else {
+                    "an early build goes to no registry".to_owned()
+                },
                 Vec::new(),
             );
         }

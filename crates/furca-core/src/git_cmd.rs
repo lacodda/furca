@@ -380,6 +380,17 @@ impl Git<'_> {
         Ok(found)
     }
 
+    /// The branch `remote` itself stands on, `main` for most: asked over the
+    /// network, since a clone may never have been told. `None` when the remote
+    /// does not say.
+    pub fn default_branch(&self, remote: &str) -> Result<Option<String>, Error> {
+        let out = self.reach(&["ls-remote", "--symref", remote, "HEAD"], None)?;
+        Ok(out.lines().find_map(|line| {
+            let (target, name) = line.strip_prefix("ref: ")?.split_once('\t')?;
+            (name == "HEAD").then(|| target.strip_prefix("refs/heads/").map(str::to_owned))?
+        }))
+    }
+
     /// Runs `git` on `paths`, listed on its standard input and taken as they
     /// are; none at all is nothing to do, where git would take it to mean every
     /// path there is.

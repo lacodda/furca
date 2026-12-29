@@ -9,6 +9,8 @@ furca release run    [-C PATH] [--json]
 furca release resume [-C PATH] [--json]
 furca release abandon [-C PATH] [--json]
 furca release verify [TAG] [--install] [-C PATH] [--json]
+furca release due [-C PATH] [--json]
+furca release channels [--with TAG | --publish] [-C PATH] [--json]
 ```
 
 `plan` reads `release.toml` at the root of the repository and says what the
@@ -22,6 +24,11 @@ its commit, and `abandon` gives up one that cannot be carried on. See [Run](#run
 
 `verify` checks the shop windows of a release that went out - its page and
 files, the registries, the links - for any tag. See [Verify](#verify).
+
+`due` tells a workflow whether its commit is a release to put out, and
+`channels` which version each update channel offers. See
+[A CI that releases in one pass](#a-ci-that-releases-in-one-pass) and
+[Update channels](#update-channels).
 
 ```console
 $ furca release plan
@@ -74,12 +81,13 @@ Lists are shortened here; the command prints every line.
 
 ## The number
 
-The plan proposes one number, from the first source that has one:
+The plan proposes the next free number, always. How big the step is comes
+from the first source that says:
 
 1. **The record.** When [rigger](https://lacodda.github.io/rigger/) is
-   installed and keeps this project at this path, the stage it says is being
-   built names the version - `v0.3.0`, or `v1.15` for 1.15.0. The record is
-   only asked; furca never writes to it.
+   installed and keeps this project at this path, or at another worktree of the
+   same repository, the stage it says goes out next names the version -
+   `v0.3.0`, or `v1.15` for 1.15.0.
 2. **The commits** since the last release tag, read as
    [Conventional Commits](https://www.conventionalcommits.org/): a breaking
    change (`!` or a `BREAKING CHANGE:` footer) is a major step, a `feat` a
@@ -88,18 +96,57 @@ The plan proposes one number, from the first source that has one:
 3. **The manifests**, for a first release with no tag and nothing in any
    registry yet.
 
-Whatever the source, the number has to be the next free one. Taken means a
-tag or any version a registry has ever held - crates.io keeps yanked versions
-and npm never reuses an unpublished one. A number that skips one (0.7.0 after
-0.5.0) is refused, and so is a number smaller than the commits ask for (a
-patch over a feature). A stage that names another number is renamed, not
-followed: the release takes the next free number.
+Taken means a tag or any version a registry has ever held - crates.io keeps
+yanked versions and npm never reuses an unpublished one. A stage whose number
+is out already, would skip one (0.7.0 after 0.5.0), or is a smaller step than
+the commits ask for (a patch over a feature) stops nothing: the release goes
+out under the next free number, the plan says so as a warning, and the record
+is told once it is out
+([ADR 0030](https://github.com/lacodda/furca/blob/main/docs/adr/0030-a-number-is-the-next-free-one-and-next-puts-out-early-builds.md)).
+
+**Several versions at once.** What is built is on the branch, so a release
+carries it all. When the record has several stages with nothing left to do but
+a release, the plan names each, the release has the number of the first, and
+the record hears that the others went out in it.
+
+## Early builds
+
+On the branch `next` a release is an early build of the next major version:
+`2.0.0-alpha.1`, then `2.0.0-alpha.2`. Which version it leads to is what the
+early tags before it say, else the files, else the version the record has
+beside the stable line, else the next major one. The commands are the same, run
+on that branch or in a worktree of it:
+
+```console
+$ furca release plan -C ../app-next
+app 1.9.0 -> 2.0.0-alpha.3, an early build, from the branch `next`
+
+  pass  number        v2.0.0-alpha.3 is the next early build of 2.0.0
+  pass  commits       6 commits since v2.0.0-alpha.2: 2 features, 3 fixes, 1 other
+```
+
+What an early build does not touch is the stable line:
+
+- Its page is a pre-release, and is never offered as the latest one. The
+  workflow that makes the page marks it (`--prerelease`); `verify` checks it.
+- Nothing goes to a registry. `ci.publish` has to leave such tags out -
+  `tags: ['v*', '!v*-*']` - and the plan fails when it would not.
+- The examples in the texts stay at the stable release. Nothing is installed
+  or deployed, and no stage of the record is closed.
+- The changelog section holds what neither the last early build nor the last
+  stable release has told. A stable release that is not merged into `next` yet
+  is a warning: this build would take back what that one mended.
+- Files for macOS and the list of channels are not asked of its page.
+
+Once `next` is merged into the stable branch, the next release there is the
+milestone itself, `2.0.0`, with everything since the last stable release in its
+section.
 
 ## Checks
 
 | Check | Fails when |
 | --- | --- |
-| `number` | The number is taken, skips one, or is too small for the commits. |
+| `number` | There is nothing to propose: no commits since the last release, and no stage ahead of it. A number of the record's that cannot be used is a warning, and so is an early build without the last stable release in it. |
 | `commits` | Nothing has been committed since the last release. Commits outside the convention are a warning. |
 | `stack` | The last `chore(deps)` or `build(deps)` commit is seven days old or more: the stack is updated before a new version, at most once a week. With none in the history the first commit stands in for it - a project is born on the stack of its day - until that too is a week old. |
 | `manifests` | The files in `manifests` disagree, or say neither the last release nor the next. A Cargo workspace brings in its members and the `version` of every path dependency between them - but not a member that keeps [a version of its own](#a-member-with-a-version-of-its-own). Among the JSON manifests an exact version of one of them in another's dependencies is the same number and moves with it; a range or an alias stays. A package's manifest must be among the files the bump rewrites, name the package as `release.toml` does and allow publishing. |
@@ -131,6 +178,10 @@ the `version` of a dependency on it, nor its entry in `Cargo.lock`. The
 `manifests` check names each one and the version it keeps. A member listed as
 a `[[package]]`, or by its own path in `project.manifests`, goes with the
 product after all.
+
+Where the root of the workspace is a package itself, its members write their
+versions out, and one that differs from the root's is a forgotten bump. Unless
+it says `publish = false`: a crate nobody outside can take counts for itself.
 
 ### The tag trigger comes back by itself
 
@@ -206,8 +257,8 @@ $ furca release run
   ci         ci.yml passed
   tag        v0.4.0 on 4c3ea3f
   mirrors    main and v0.4.0 to backup
-  publish    publish.yml running, release.yml running
-  publish    publish.yml passed, release.yml passed
+  publish    publish.yml running, page.yml running
+  publish    publish.yml passed, page.yml passed
   publish    0.4.0 is in crates.io; the release page has 6 files
   verify     page, registries, links pass
   install    tools/install.ps1 for v0.4.0
@@ -283,6 +334,45 @@ A tag pushed with the token a workflow is given starts no other workflow. What
 is to follow it, such as `ci.publish`, the CI starts by name:
 `gh workflow run publish.yml --ref "$TAG"`. The `trigger` check of the plan
 looks for that line.
+
+Whether a commit is a release to put out, the workflow asks furca first, and
+builds and publishes by the answer:
+
+```console
+$ furca release due
+app v1.6.0 goes out from this commit
+```
+
+A release is due when the manifests carry a number the remote has no tag for, a
+release commit says it - `chore(release): v1.6.0` - and no feature or breaking
+change has been committed since. So a fix pushed over a red release commit goes
+out under the same number, and the next version's work never does. A stable
+version is due on the branch the remote stands on, an early build on `next`,
+and only when the workflow was started by a push.
+
+In a workflow the answer also goes to the step's outputs:
+
+| Output | Meaning |
+| --- | --- |
+| `due` | `true` or `false`. |
+| `version`, `tag` | What the manifests say, `1.6.0` and `v1.6.0`, due or not. |
+| `early` | `true` for an early build. |
+
+```yaml
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+      tag: ${{ steps.due.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: lacodda/furca@vX.Y.Z
+      - id: due
+        run: furca release due
+```
 
 ### Stopping and resuming
 
@@ -370,7 +460,7 @@ $ furca release run --json
   ],
   "commit": "4c3ea3f…",
   "registries": ["crates.io"],
-  "page": { "draft": false, "assets": ["furca-v0.4.0-x86_64-pc-windows-msvc.zip"], "url": "https://github.com/lacodda/furca/releases/tag/v0.4.0" },
+  "page": { "draft": false, "prerelease": false, "assets": ["furca-v0.4.0-x86_64-pc-windows-msvc.zip"], "url": "https://github.com/lacodda/furca/releases/tag/v0.4.0" },
   "git": [
     { "args": ["push", "--quiet", "origin", "HEAD:refs/heads/main"], "code": 0, "millis": 1840, "at": 1794021295042, "input": "", "said": "" }
   ]
@@ -436,9 +526,10 @@ defaults to the newest release tag. Nothing is changed.
 
 | Check | Fails when |
 | --- | --- |
-| `page` | The tag has no release page, it is still a draft, or it lacks a file `[page] assets` lists. Other files on it are fine. |
+| `page` | The tag has no release page, it is still a draft, or it lacks a file `[page] assets` lists. Other files on it are fine. An early build whose page is not marked as a pre-release, or a stable release whose page is. |
 | `registries` | A package's registry does not hold the version. One that never saw the package says how the first publish goes by hand. |
 | `links` | A homepage, documentation or repository link a manifest shows does not answer with a success after its redirects. No links at all is a warning. |
+| `channels` | Only with `channels.json` in `[page] assets`: the list on the latest stable release does not say what is out. |
 
 `--install` also installs the release into a temporary directory with the
 repository's installer - `{APP}_INSTALL_DIR` set to it, `{APP}_NO_PATH=1` so
@@ -448,6 +539,54 @@ It needs `[post.install]`.
 
 The run's `verify` step is the same check without `--install`; its `install`
 step proves the owner's own install.
+
+## Update channels
+
+A product with early builds has two kinds of users, and its updater has to
+know what is new for each. `channels.json` says it, in one small file with one
+address: `https://github.com/<owner>/<repo>/releases/latest/download/channels.json`.
+
+```json
+{
+  "format": 1,
+  "project": "app",
+  "channels": {
+    "stable": {
+      "version": "1.9.0",
+      "tag": "v1.9.0",
+      "page": "https://github.com/ada/app/releases/tag/v1.9.0"
+    },
+    "alpha": {
+      "version": "2.0.0-alpha.3",
+      "tag": "v2.0.0-alpha.3",
+      "page": "https://github.com/ada/app/releases/tag/v2.0.0-alpha.3"
+    }
+  }
+}
+```
+
+`stable` is the newest finished version. `alpha` is the newest of either line:
+an early build until the version it leads to is out, and that one from then on.
+A channel with nothing out yet is left out.
+
+A project asks for the list by naming `channels.json` in `[page] assets`. After
+each release, of either line, the run makes it anew from the releases that are
+out and puts it on the page of the latest stable one; `verify` reads it back
+([ADR 0031](https://github.com/lacodda/furca/blob/main/docs/adr/0031-the-list-of-channels-is-on-the-latest-stable-release.md)).
+
+```console
+$ furca release channels
+app stable 1.9.0, alpha 2.0.0-alpha.3
+$ furca release channels --publish
+app stable 1.9.0, alpha 2.0.0-alpha.3
+  channels   channels.json is on the page of v1.9.0
+```
+
+`--json` prints the file itself. `--with TAG` counts a release as out whose
+page is still a draft, for a workflow that puts the list on it together with
+the other files:
+`furca release channels --with "$TAG" --json > channels.json`. Files are put on
+a page of GitHub; on Forgejo the list is printed, and put there by hand.
 
 ## release.toml
 
@@ -536,6 +675,7 @@ $ furca release plan --json
   "released": "0.2.0",
   "proposed": { "version": "0.3.0", "tag": "v0.3.0", "source": "record", "bump": "minor" },
   "stage": { "version": "0.3.0", "title": "Release engine: plan" },
+  "together": [],
   "changes": [
     { "id": "297fbea…", "subject": "chore(deps): update the toolchain and dependencies", "kind": "chore", "scope": "deps", "breaking": false }
   ],
@@ -573,9 +713,10 @@ Lists are shortened here to one entry each.
 | Field | Meaning |
 | --- | --- |
 | `released` | The last version released, by tags and registries; `null` before the first release. |
-| `proposed.source` | `record`, `commits` or `manifests` - where the number came from. |
+| `proposed.source` | `record`, `commits`, `manifests` or `next` - where the number came from. |
 | `proposed.bump` | `patch`, `minor` or `major` from `released`; `null` for a first release. |
-| `stage` | The stage the record says is being built; `null` without a record. |
+| `stage` | The stage the record says goes out next; `null` without a record, and for an early build. |
+| `together` | The other stages the record has as assembled: they go out in this release too. |
 | `changes` | Commits since the last release tag, newest first. `kind` is `null` for a message outside the convention. |
 | `steps.ci.one_pass` | The CI workflow sets the tag and puts the page out itself: see [A CI that releases in one pass](#a-ci-that-releases-in-one-pass). |
 | `checks[].name` | `number`, `commits`, `stack`, `manifests`, `readme`, `descriptions`, `texts`, `changelog`, `registries`, `remote`, `trigger`, `installers`, `record` - stable identifiers. |
@@ -593,7 +734,9 @@ Lists are shortened here to one entry each.
 `plan`: `0` when the release is ready, `1` when something stands in its way.
 `run` and `resume`: `0` when the release is out, `1` when the run stopped -
 the report says where and why. `verify`: `0` when every check passes, `1`
-when one fails. All four: `2` when there is no answer at all - no
+when one fails. `due`: `0` whatever it answers, since most commits are no
+release. `channels`: `0`, or `1` when there is no stable release to
+`--publish` it on. Every one of them: `2` when there is no answer at all - no
 `release.toml`, a problem in it, no repository, no forge behind the remote,
 or a forge or registry that could not be asked.
 

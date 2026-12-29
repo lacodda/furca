@@ -12,8 +12,9 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use furca_release::hosting::{Forge, Job, Pace, Page, Run, State};
 use furca_release::{
-    CHECKPOINT, Local, Machine, Output, Provider, Reading, Record, Registries, Registry, Release,
-    Report, Runner, Shipped, Sources, StepStatus, TARGET, Told, Unanswered, Web,
+    CHANNELS, CHECKPOINT, Listed, Local, Machine, Occasion, Output, Provider, Reading, Record,
+    Registries, Registry, Release, Report, Runner, Shipped, Sources, StepStatus, TARGET, Told,
+    Unanswered, Web,
 };
 use semver::Version;
 
@@ -394,6 +395,15 @@ struct World {
     given_up: RefCell<Vec<String>>,
     /// There is no page at all.
     no_page: Cell<bool>,
+    /// The page is marked as what it is not: early, or finished.
+    wrong_mark: Cell<bool>,
+    /// The tags of the releases the forge lists as out.
+    releases: RefCell<Vec<String>>,
+    /// The list of channels, and the page it is on.
+    attached: RefCell<Option<(String, Vec<u8>)>>,
+    /// The tag the workflows run for, and the branch CI does.
+    tag: RefCell<String>,
+    branch: Cell<&'static str>,
 }
 
 /// What the line's release notes end with.
@@ -438,6 +448,11 @@ impl World {
             drafts: Cell::new(0),
             given_up: RefCell::new(Vec::new()),
             no_page: Cell::new(false),
+            wrong_mark: Cell::new(false),
+            releases: RefCell::new(Vec::new()),
+            attached: RefCell::new(None),
+            tag: RefCell::new("v0.3.0".to_owned()),
+            branch: Cell::new("main"),
         })
     }
 
@@ -485,19 +500,27 @@ impl Forge for FakeForge {
         {
             held.push(self.0.publishes.clone());
         }
-        Ok(vec![
+        let mut runs = vec![
             run(
                 "ci.yml",
-                "main",
+                self.0.branch.get(),
                 if self.0.failed.borrow().iter().any(|failed| failed == sha) {
                     State::Failure
                 } else {
                     self.0.ci.get()
                 },
             ),
-            run("publish.yml", "v0.3.0", self.0.publish.get()),
-            run("release.yml", "v0.3.0", self.0.release.get()),
-        ])
+            run("release.yml", &self.0.tag.borrow(), self.0.release.get()),
+        ];
+        // The tag of an early build starts no publish of packages.
+        if !self.0.tag.borrow().contains('-') {
+            runs.push(run(
+                "publish.yml",
+                &self.0.tag.borrow(),
+                self.0.publish.get(),
+            ));
+        }
+        Ok(runs)
     }
 
     fn bad_jobs(&self, _run: &Run) -> Result<Vec<Job>, Unanswered> {
@@ -528,16 +551,31 @@ impl Forge for FakeForge {
         ]
         .into_iter()
         .chain(extra.iter().map(|(name, _)| name.clone()))
+        .chain(
+            self.0
+                .attached
+                .borrow()
+                .iter()
+                .filter(|(on, _)| on == tag)
+                .map(|_| CHANNELS.to_owned()),
+        )
         .filter(|a| lacks.as_deref() != Some(a.as_str()))
         .collect();
         Ok(Some(Page {
             draft: self.0.draft.get(),
+            prerelease: tag.contains('-') != self.0.wrong_mark.get(),
             assets,
             url: format!("https://forge.example/releases/{tag}"),
         }))
     }
 
     fn download(&self, tag: &str, asset: &str) -> Result<Vec<u8>, Unanswered> {
+        if asset == CHANNELS {
+            let attached = self.0.attached.borrow();
+            let (on, bytes) = attached.as_ref().expect("the list is on a page");
+            assert_eq!(on, tag);
+            return Ok(bytes.clone());
+        }
         if let Some((name, bytes)) = &*self.0.extra_asset.borrow()
             && name == asset
         {
@@ -564,8 +602,36 @@ impl Forge for FakeForge {
         Ok(self.0.drafts.replace(0))
     }
 
+    fn releases(&self) -> Result<Vec<Listed>, Unanswered> {
+        Ok(self
+            .0
+            .releases
+            .borrow()
+            .iter()
+            .map(|tag| Listed {
+                tag: tag.clone(),
+                draft: false,
+                prerelease: tag.contains('-'),
+                url: self.page_url(tag),
+            })
+            .collect())
+    }
+
+    fn attach(&self, tag: &str, name: &str, bytes: &[u8]) -> Result<(), Unanswered> {
+        assert_eq!(name, CHANNELS);
+        if self.0.notes_refused.get() {
+            return Err(Unanswered::refusal("the token cannot write releases"));
+        }
+        *self.0.attached.borrow_mut() = Some((tag.to_owned(), bytes.to_vec()));
+        Ok(())
+    }
+
     fn actions_url(&self) -> String {
         "https://forge.example/actions".to_owned()
+    }
+
+    fn page_url(&self, tag: &str) -> String {
+        format!("https://forge.example/releases/{tag}")
     }
 
     fn pace(&self) -> Pace {
@@ -669,9 +735,9 @@ impl Record for FakeRecord {
         Reading::Absent("the test keeps no record".to_owned())
     }
 
-    fn shipped(&self, _name: &str, _root: &Path, shipped: &Shipped) -> Result<(), String> {
+    fn shipped(&self, _name: &str, _root: &Path, shipped: &Shipped) -> Result<Vec<String>, String> {
         self.0.shipped.borrow_mut().push(shipped.clone());
-        Ok(())
+        Ok(Vec::new())
     }
 
     fn given_up(&self, _name: &str, _root: &Path, line: &str) -> Result<(), String> {
@@ -1676,6 +1742,202 @@ fn a_ci_that_releases_and_set_no_tag_stops_the_run() {
     let stop = report.stopped().expect("stopped");
     assert!(stop.summary.contains("set no v0.3.0"), "{stop:#?}");
     assert_eq!(pair.origin(&["tag", "--list", "v0.3.0"]), "");
+}
+
+impl Pair {
+    /// The clone goes over to the branch of early builds, whose tags the
+    /// publish workflow leaves alone.
+    fn onto_next(&self) {
+        self.write(
+            ".github/workflows/publish.yml",
+            &PUBLISH.replace("['v*']", "['v*', '!v*-*']"),
+        );
+        self.commit("ci: keep early builds out of the registries", NOW - DAY);
+        let work = self.work();
+        git(&work, &["push", "--quiet", "origin", "main"], NOW);
+        git(&work, &["checkout", "--quiet", "-b", "next"], NOW);
+        git(
+            &work,
+            &["push", "--quiet", "--set-upstream", "origin", "next"],
+            NOW,
+        );
+    }
+
+    /// The files say `version`, as a bump leaves them.
+    fn numbered(&self, version: &str) {
+        self.write("Cargo.toml", &CARGO.replace("0.2.0", version));
+        self.write("Cargo.lock", &LOCK.replace("0.2.0", version));
+    }
+
+    /// The release page carries the list of update channels.
+    fn with_channels(&self) {
+        let toml = self
+            .read("release.toml")
+            .replace(".sha256\"]", ".sha256\", \"channels.json\"]");
+        assert!(toml.contains("channels.json"));
+        self.write("release.toml", &toml);
+        self.commit("chore: list the channels", NOW - DAY);
+    }
+}
+
+fn summary<'r>(report: &'r Report, name: &str) -> &'r str {
+    &report
+        .steps
+        .iter()
+        .find(|step| step.name == name)
+        .expect("the step")
+        .summary
+}
+
+/// An early build goes out as a pre-release and touches nothing of the stable
+/// line: no registry, no install, no stand, no stage of the record.
+#[test]
+fn an_early_build_goes_out_beside_the_stable_line() {
+    let pair = Pair::new(PASS);
+    pair.onto_next();
+    let world = World::new(&pair);
+    *world.tag.borrow_mut() = "v1.0.0-alpha.1".to_owned();
+    world.branch.set("next");
+    // No registry ever holds it, and nothing waits for one.
+    world.publish.set(State::Pending);
+    let (report, said) = go(&pair, &world, Mode::Run);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    assert_eq!(report.tag.as_deref(), Some("v1.0.0-alpha.1"));
+    assert_eq!(
+        pair.origin(&["rev-parse", "v1.0.0-alpha.1^{commit}"]),
+        pair.origin(&["rev-parse", "next"])
+    );
+    assert!(
+        pair.read("Cargo.toml")
+            .contains("version = \"1.0.0-alpha.1\"")
+    );
+    assert!(pair.read("README.md").contains("v0.2.0"));
+    assert!(report.registries.is_empty());
+    assert_eq!((world.installed.get(), world.deployed.get()), (0, 0));
+    assert!(summary(&report, "install").contains("the stable release stays"));
+    let shipped = world.shipped.borrow();
+    assert_eq!(shipped.len(), 1);
+    assert_eq!(shipped[0].tag, "v1.0.0-alpha.1");
+    assert!(!shipped[0].installed && shipped[0].stages.is_empty());
+}
+
+/// An early build everybody is offered as the latest release is a mistake a
+/// run must not end on.
+#[test]
+fn an_early_build_not_marked_as_one_stops_at_the_shop_windows() {
+    let pair = Pair::new(PASS);
+    pair.onto_next();
+    let world = World::new(&pair);
+    *world.tag.borrow_mut() = "v1.0.0-alpha.1".to_owned();
+    world.branch.set("next");
+    world.publish.set(State::Pending);
+    world.wrong_mark.set(true);
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "verify", "{report:#?}");
+    assert!(
+        report
+            .stopped()
+            .expect("stopped")
+            .details
+            .iter()
+            .any(|line| line.contains("is not marked as a pre-release")),
+        "{report:#?}"
+    );
+    world.wrong_mark.set(false);
+    let (report, _) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}");
+}
+
+/// The list an installed product reads is put right with every release: on
+/// the page of the stable one, whichever line has just moved.
+#[test]
+fn the_list_of_channels_follows_what_is_out() {
+    let pair = Pair::new(PASS);
+    pair.with_channels();
+    let world = World::new(&pair);
+    *world.releases.borrow_mut() = ["v0.3.0", "v0.2.0", "v1.0.0-alpha.1"]
+        .map(str::to_owned)
+        .to_vec();
+    world.notes_refused.set(true);
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "verify", "{report:#?}");
+    assert!(
+        report
+            .stopped()
+            .expect("stopped")
+            .summary
+            .contains("channels"),
+        "{report:#?}"
+    );
+
+    world.notes_refused.set(false);
+    let put_out = with_runner(&pair, &world, |release, _| {
+        release.publish_channels(&FakeForge(world.clone()))
+    })
+    .expect("it answers")
+    .0;
+    assert_eq!(put_out.on.as_deref(), Some("v0.3.0"));
+    assert!(!put_out.same);
+    let (on, bytes) = world.attached.borrow().clone().expect("it is there");
+    assert_eq!(on, "v0.3.0");
+    let list: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
+    assert_eq!(list["format"], 1);
+    assert_eq!(list["channels"]["stable"]["version"], "0.3.0");
+    assert_eq!(list["channels"]["alpha"]["tag"], "v1.0.0-alpha.1");
+    let (report, _) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}");
+}
+
+fn due(pair: &Pair, event: Option<&str>, branch: Option<&str>) -> furca_release::Due {
+    Release::open(pair.work())
+        .expect("release.toml reads")
+        .due(&Occasion {
+            event: event.map(str::to_owned),
+            branch: branch.map(str::to_owned),
+        })
+        .expect("it answers")
+}
+
+/// What a CI that releases in one pass builds and publishes by.
+#[test]
+fn a_release_is_due_from_its_commit_until_the_next_one_begins() {
+    let pair = Pair::new(PASS);
+    let held = due(&pair, None, None);
+    assert!(!held.due);
+    assert_eq!(held.why, "v0.2.0 is out");
+
+    pair.numbered("0.3.0");
+    pair.commit("feat: move the number by hand", NOW);
+    assert_eq!(due(&pair, None, None).why, "no release commit says v0.3.0");
+
+    pair.commit("chore(release): v0.3.0", NOW);
+    let answer = due(&pair, Some("push"), Some("main"));
+    assert!(answer.due, "{answer:?}");
+    assert_eq!((answer.tag.as_str(), answer.early), ("v0.3.0", false));
+    // Neither the daily run of the same commit nor a branch puts it out.
+    assert!(!due(&pair, Some("schedule"), Some("main")).due);
+    let aside = due(&pair, Some("push"), Some("try"));
+    assert_eq!(aside.why, "v0.3.0 goes out from main, not from try");
+
+    // A fix over a red release commit carries the number on.
+    pair.commit("fix(ci): name the machine", NOW);
+    assert!(due(&pair, Some("push"), Some("main")).due);
+    pair.commit("feat: begin the next one", NOW);
+    let next = due(&pair, Some("push"), Some("main"));
+    assert_eq!(
+        next.why,
+        "what comes next has begun: feat: begin the next one"
+    );
+}
+
+#[test]
+fn an_early_build_is_due_from_the_branch_next_alone() {
+    let pair = Pair::new(PASS);
+    pair.numbered("1.0.0-alpha.1");
+    pair.commit("chore(release): v1.0.0-alpha.1", NOW);
+    let answer = due(&pair, Some("push"), Some("next"));
+    assert!(answer.due && answer.early, "{answer:?}");
+    assert!(!due(&pair, Some("push"), Some("main")).due);
 }
 
 /// The tag is out and its workflow cannot pass on it: the release is given up,

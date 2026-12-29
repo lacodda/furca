@@ -50,6 +50,47 @@ impl Bump {
     }
 }
 
+/// The branch a milestone is built on beside the stable line. What goes out
+/// from it is an early build of the next major version, `2.0.0-alpha.3`: for
+/// whoever asks for it, in no registry, and never the latest release.
+pub const NEXT: &str = "next";
+
+/// Whether `version` is an early build of the one it leads to.
+pub fn is_early(version: &Version) -> bool {
+    !version.pre.is_empty()
+}
+
+/// The version an early build leads to: `2.0.0` for `2.0.0-alpha.3`.
+pub fn leads_to(version: &Version) -> Version {
+    Version::new(version.major, version.minor, version.patch)
+}
+
+/// Which early build of its version `version` is, when it is one of the
+/// line's: 3 for `2.0.0-alpha.3`.
+fn early_number(version: &Version) -> Option<u64> {
+    version.pre.strip_prefix("alpha.")?.parse().ok()
+}
+
+/// The newest early build of `milestone` among `taken`.
+pub fn last_early<'v>(
+    milestone: &Version,
+    taken: impl IntoIterator<Item = &'v Version>,
+) -> Option<&'v Version> {
+    taken
+        .into_iter()
+        .filter(|v| leads_to(v) == *milestone && early_number(v).is_some())
+        .max()
+}
+
+/// The early build of `milestone` after `last`.
+pub fn next_early(milestone: &Version, last: Option<&Version>) -> Version {
+    let number = last.and_then(early_number).unwrap_or(0) + 1;
+    let mut version = milestone.clone();
+    // Dotted digits and letters are always a pre-release semver reads.
+    version.pre = semver::Prerelease::new(&format!("alpha.{number}")).unwrap_or_default();
+    version
+}
+
 /// The tag a version is released under. The line tags `v` and the number,
 /// and nothing else.
 pub fn tag(version: &Version) -> String {
@@ -102,6 +143,25 @@ mod tests {
         assert!(!Bump::Minor.covers(Bump::Major, &v("1.2.0")));
         assert!(!Bump::Patch.covers(Bump::Minor, &v("0.2.0")));
         assert!(Bump::Major.covers(Bump::Patch, &v("1.0.0")));
+    }
+
+    #[test]
+    fn early_builds_are_counted_by_number_and_for_their_own_version() {
+        let taken = [
+            v("1.0.0-alpha.7"),
+            v("2.0.0-alpha.9"),
+            v("2.0.0-alpha.10"),
+            v("2.0.0-beta.1"),
+            v("1.4.0"),
+        ];
+        let milestone = v("2.0.0");
+        let last = last_early(&milestone, &taken);
+        assert_eq!(last, Some(&v("2.0.0-alpha.10")), "10 is after 9");
+        assert_eq!(next_early(&milestone, last), v("2.0.0-alpha.11"));
+        assert_eq!(last_early(&v("3.0.0"), &taken), None);
+        assert_eq!(next_early(&v("3.0.0"), None), v("3.0.0-alpha.1"));
+        assert_eq!(leads_to(&v("2.0.0-alpha.3")), milestone);
+        assert!(is_early(&v("2.0.0-alpha.3")) && !is_early(&milestone));
     }
 
     #[test]

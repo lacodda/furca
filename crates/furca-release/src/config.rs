@@ -46,13 +46,32 @@ pub struct PageAssets {
 }
 
 impl PageAssets {
-    /// The names for one release.
+    /// The names for one release. An early build is held to fewer of them: it
+    /// is not built for macOS, whose machines are few and which a stable
+    /// release is checked on, and the list of channels is on the page of the
+    /// stable release, where an installed product looks.
     pub fn names(&self, tag: &str, version: &semver::Version) -> Vec<String> {
+        let early = crate::version::is_early(version);
         self.assets
             .iter()
+            .filter(|a| !early || (!for_macos(a) && *a != crate::channels::CHANNELS))
             .map(|a| filled(a, tag, version))
             .collect()
     }
+
+    /// Whether the page of a stable release carries the list of channels.
+    pub fn lists_channels(&self) -> bool {
+        self.assets.iter().any(|a| a == crate::channels::CHANNELS)
+    }
+}
+
+/// Whether a release page's file is for macOS, as its name says it.
+fn for_macos(asset: &str) -> bool {
+    let name = asset.to_ascii_lowercase();
+    ["darwin", "macos"].iter().any(|word| name.contains(word))
+        || [".dmg", ".app.tar.gz", ".app.zip"]
+            .iter()
+            .any(|end| name.ends_with(end))
 }
 
 /// The systems an installer is for: `install.ps1` is Windows', `install.sh`
@@ -450,7 +469,37 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::{System, system_of};
+    use super::{PageAssets, System, system_of};
+
+    #[test]
+    fn an_early_build_is_not_held_to_what_only_a_stable_release_has() {
+        let page = PageAssets {
+            assets: [
+                "app-{tag}-x86_64-pc-windows-msvc.zip",
+                "app-{tag}-aarch64-apple-darwin.tar.gz",
+                "app_{version}_aarch64.dmg",
+                "app_{version}_aarch64.app.tar.gz",
+                "channels.json",
+                "SHA256SUMS",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        };
+        let names = |version: &str| {
+            page.names(
+                &format!("v{version}"),
+                &semver::Version::parse(version).expect("a version"),
+            )
+        };
+        assert_eq!(names("2.0.0").len(), 6);
+        assert_eq!(
+            names("2.0.0-alpha.1"),
+            [
+                "app-v2.0.0-alpha.1-x86_64-pc-windows-msvc.zip",
+                "SHA256SUMS"
+            ]
+        );
+    }
 
     #[test]
     fn a_files_name_says_the_system_it_is_for_or_nothing() {

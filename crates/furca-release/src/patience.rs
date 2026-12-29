@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use semver::Version;
 
+use crate::channels::Listed;
 use crate::config::Registry;
 use crate::hosting::{Forge, Job, Pace, Page, Run};
 use crate::registry::Registries;
@@ -204,8 +205,20 @@ impl<T: Forge + ?Sized> Forge for Patient<'_, T> {
         self.patience.ask(|| self.asked.drop_drafts(tag))
     }
 
+    fn releases(&self) -> Result<Vec<Listed>, Unanswered> {
+        self.patience.ask(|| self.asked.releases())
+    }
+
+    fn attach(&self, tag: &str, name: &str, bytes: &[u8]) -> Result<(), Unanswered> {
+        self.patience.ask(|| self.asked.attach(tag, name, bytes))
+    }
+
     fn actions_url(&self) -> String {
         self.asked.actions_url()
+    }
+
+    fn page_url(&self, tag: &str) -> String {
+        self.asked.page_url(tag)
     }
 
     fn pace(&self) -> Pace {

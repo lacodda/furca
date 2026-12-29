@@ -15,6 +15,8 @@ pub enum Error {
     NoConfig(PathBuf),
     #[error("release.toml: {}", .0.join("; "))]
     Config(Vec<String>),
+    #[error("the manifests do not say one version: {0}")]
+    Unnumbered(String),
     #[error("{} is not a working tree: a bare repository has nothing to release", .0.display())]
     Bare(PathBuf),
     #[error("could not read {}: {source}", path.display())]

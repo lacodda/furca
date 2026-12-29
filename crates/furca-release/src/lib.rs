@@ -28,8 +28,10 @@
 
 mod bump;
 mod changelog;
+mod channels;
 mod commits;
 mod config;
+mod due;
 mod error;
 pub mod hosting;
 mod install;
@@ -47,10 +49,12 @@ mod version;
 mod workflow;
 
 pub use bump::Touched;
+pub use channels::{CHANNELS, Channels, Listed, Offer, Offers, PutOut};
 pub use commits::{Change, Tally};
 pub use config::{
     Ci, Config, Deploy, FILE, Gate, Install, Package, PageAssets, Post, Project, Provider, Registry,
 };
+pub use due::{Due, Occasion};
 pub use error::Error;
 pub use install::{INSTALLERS, Local, Machine, Output, TARGET};
 pub use manifest::Field;

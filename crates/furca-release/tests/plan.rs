@@ -208,17 +208,56 @@ impl Registries for Held {
 /// A record whose stage is whatever the test says.
 struct Aimed(&'static str);
 
+/// A record with several stages assembled, the first of them to go out first.
+struct Assembled(&'static [&'static str]);
+
+fn stage(version: &str) -> Stage {
+    Stage {
+        version: Version::parse(version).unwrap(),
+        title: "Demo stage".to_owned(),
+    }
+}
+
 impl Record for Aimed {
-    fn read(&self, _name: &str, _root: &Path) -> Reading {
+    fn read(&self, name: &str, root: &Path) -> Reading {
+        assert_eq!(name, "demo");
+        assert!(root.is_dir());
         Reading::Read {
-            stage: Stage {
-                version: Version::parse(self.0).unwrap(),
-                title: "Demo stage".to_owned(),
-            },
+            stage: stage(self.0),
+            together: Vec::new(),
+            milestone: Some(Version::new(2, 0, 0)),
         }
     }
 
-    fn shipped(&self, _name: &str, _root: &Path, _shipped: &Shipped) -> Result<(), String> {
+    fn shipped(
+        &self,
+        _name: &str,
+        _root: &Path,
+        _shipped: &Shipped,
+    ) -> Result<Vec<String>, String> {
+        Err("a plan writes nothing".to_owned())
+    }
+
+    fn given_up(&self, _name: &str, _root: &Path, _line: &str) -> Result<(), String> {
+        Err("a plan writes nothing".to_owned())
+    }
+}
+
+impl Record for Assembled {
+    fn read(&self, _name: &str, _root: &Path) -> Reading {
+        Reading::Read {
+            stage: stage(self.0[0]),
+            together: self.0[1..].iter().map(|s| stage(s)).collect(),
+            milestone: None,
+        }
+    }
+
+    fn shipped(
+        &self,
+        _name: &str,
+        _root: &Path,
+        _shipped: &Shipped,
+    ) -> Result<Vec<String>, String> {
         Err("a plan writes nothing".to_owned())
     }
 
@@ -324,7 +363,7 @@ fn only_fixes_since_the_tag_propose_a_patch() {
 }
 
 #[test]
-fn the_record_names_the_number_and_a_hole_is_refused() {
+fn the_record_names_the_number_and_the_free_one_is_taken_when_it_cannot_be() {
     let repo = Repo::released();
     let held = Held::released();
 
@@ -336,20 +375,140 @@ fn the_record_names_the_number_and_a_hole_is_refused() {
     );
     assert_eq!(status(&plan, "record"), Status::Pass);
 
-    let plan = repo.plan(&held, Some(&Aimed("0.4.0")));
-    assert_eq!(failing(&plan), ["number"], "{:#?}", plan.checks);
-    assert!(
-        find(&plan, "number").summary.contains("v0.3.0"),
-        "the next free number is named: {:?}",
-        find(&plan, "number")
-    );
+    // A stage before it never went out, or the commits are more than it says:
+    // the release takes the next free number and says so.
+    for aimed in ["0.4.0", "0.2.1"] {
+        let plan = repo.plan(&held, Some(&Aimed(aimed)));
+        assert!(plan.ready, "{:#?}", plan.checks);
+        assert_eq!(
+            plan.proposed.as_ref().map(|p| p.version.clone()),
+            Some(Version::new(0, 3, 0))
+        );
+        let number = find(&plan, "number");
+        assert_eq!(number.status, Status::Warn, "{number:?}");
+        assert!(number.details[0].contains(aimed), "{number:?}");
+    }
+}
 
-    let plan = repo.plan(&held, Some(&Aimed("0.2.1")));
+#[test]
+fn versions_that_are_assembled_go_out_together_under_the_first_number() {
+    let repo = Repo::released();
+    let plan = repo.plan(&Held::released(), Some(&Assembled(&["0.3.0", "0.4.0"])));
+    assert!(plan.ready, "{:#?}", plan.checks);
+    assert_eq!(
+        plan.proposed.as_ref().map(|p| p.version.clone()),
+        Some(Version::new(0, 3, 0))
+    );
+    assert_eq!(plan.together.len(), 1);
+    let record = find(&plan, "record");
+    assert_eq!(record.summary, "2 stages are assembled and go out together");
+    assert_eq!(
+        record.details,
+        ["v0.3.0 \"Demo stage\"", "v0.4.0 \"Demo stage\""]
+    );
+}
+
+/// The branch `next` puts out early builds of the next major version, and
+/// nothing of the stable line moves with them.
+#[test]
+fn the_branch_next_proposes_an_early_build() {
+    let repo = Repo::released();
+    repo.git(&["checkout", "--quiet", "-b", "next"], NOW);
+    let held = Held::released();
+
+    // The record may lead further than the next major version.
+    let plan = repo.plan(&held, Some(&Aimed("0.3.0")));
+    assert_eq!(
+        plan.proposed.as_ref().map(|p| p.tag.as_str()),
+        Some("v2.0.0-alpha.1")
+    );
+    let plan = repo.plan(&held, None);
+    let proposed = plan.proposed.as_ref().expect("a proposal");
+    assert_eq!(proposed.tag, "v1.0.0-alpha.1");
+    assert_eq!(proposed.source, Origin::Next);
+    assert!(plan.stage.is_none(), "it closes no stage");
     assert_eq!(
         failing(&plan),
-        ["number"],
-        "a feature needs more than a patch"
+        ["trigger"],
+        "a tag that publishes packages would publish an early build: {:#?}",
+        plan.checks
     );
+
+    repo.write(
+        ".github/workflows/publish.yml",
+        &PUBLISH.replace("['v*']", "['v*', '!v*-*']"),
+    );
+    repo.commit("ci: keep early builds out of the registries", NOW - DAY);
+    let plan = repo.plan(&held, None);
+    assert!(plan.ready, "{:#?}", plan.checks);
+    assert!(plan.steps.publish.is_empty(), "{:#?}", plan.steps.publish);
+    assert!(plan.steps.post.deploy.is_none());
+    assert!(plan.steps.ci.publish.is_none());
+    assert!(
+        plan.steps.bump.iter().all(|edit| edit.path != "README.md"),
+        "whoever reads it is on the stable release: {:#?}",
+        plan.steps.bump
+    );
+
+    // The one after it counts on, tells only what is new, and starts from
+    // files that say the one before.
+    for (path, text) in [("Cargo.toml", CARGO), ("npm/package.json", NPM)] {
+        repo.write(path, &text.replace("0.2.0", "1.0.0-alpha.1"));
+    }
+    repo.commit("chore(release): v1.0.0-alpha.1", NOW - DAY + 60);
+    repo.git(
+        &["tag", "-a", "v1.0.0-alpha.1", "-m", "v1.0.0-alpha.1"],
+        NOW - DAY + 60,
+    );
+    assert!(repo.plan(&held, None).proposed.is_none(), "nothing is new");
+    repo.commit("feat!: turn it around", NOW - DAY + 120);
+    let plan = repo.plan(&held, None);
+    assert!(plan.ready, "{:#?}", plan.checks);
+    assert_eq!(
+        plan.proposed.as_ref().map(|p| p.tag.as_str()),
+        Some("v1.0.0-alpha.2")
+    );
+    assert_eq!(plan.changes.len(), 1, "{:#?}", plan.changes);
+    // Begun, it leads where it did, whatever the record has in mind.
+    assert_eq!(
+        repo.plan(&held, Some(&Aimed("0.3.0")))
+            .proposed
+            .map(|p| p.tag),
+        Some("v1.0.0-alpha.2".to_owned())
+    );
+
+    // A stable release the branch has not merged is worth a word.
+    repo.git(&["checkout", "--quiet", "main"], NOW);
+    repo.commit("fix: mend it", NOW - DAY + 180);
+    repo.git(&["tag", "-a", "v0.2.1", "-m", "v0.2.1"], NOW - DAY + 180);
+    repo.git(&["checkout", "--quiet", "next"], NOW);
+    let number = repo.plan(&held, None);
+    let number = find(&number, "number");
+    assert_eq!(number.status, Status::Warn);
+    assert!(
+        number.details[0].contains("v0.2.1 is not merged"),
+        "{number:?}"
+    );
+
+    // And the milestone itself, once it is on the stable line, takes the
+    // number its early builds led to, over all that is new since the last
+    // stable release.
+    repo.git(&["checkout", "--quiet", "main"], NOW);
+    repo.git(&["merge", "--quiet", "--no-edit", "next"], NOW - DAY + 240);
+    let plan = repo.plan(&held, None);
+    assert_eq!(
+        plan.proposed.as_ref().map(|p| p.tag.as_str()),
+        Some("v1.0.0"),
+        "{:#?}",
+        plan.checks
+    );
+    assert_eq!(
+        status(&plan, "manifests"),
+        Status::Pass,
+        "{:#?}",
+        plan.checks
+    );
+    assert_eq!(plan.changes.len(), 3, "{:#?}", plan.changes);
 }
 
 #[test]
@@ -361,7 +520,10 @@ fn a_number_a_registry_has_seen_is_taken_even_without_a_tag() {
         asked: RefCell::new(0),
     };
     let plan = repo.plan(&held, Some(&Aimed("0.3.0")));
-    assert!(failing(&plan).contains(&"number"), "{:#?}", plan.checks);
+    let number = find(&plan, "number");
+    assert_eq!(number.status, Status::Warn, "{number:?}");
+    assert!(number.summary.starts_with("v0.4.0 is free"), "{number:?}");
+    assert!(number.details[0].contains("is out already"), "{number:?}");
     assert_eq!(status(&plan, "registries"), Status::Warn);
 }
 
@@ -1232,6 +1394,37 @@ fn a_member_with_a_version_of_its_own_keeps_it() {
     let manifests = find(&plan, "manifests");
     assert_eq!(manifests.status, Status::Fail, "{manifests:#?}");
     assert!(manifests.summary.contains("0.1.1, 0.2.0"), "{manifests:#?}");
+}
+
+/// The root is a package itself, so its members write their versions out, and
+/// one that differs was forgotten - unless nobody outside can take it.
+#[test]
+fn a_member_nobody_can_take_may_count_for_itself() {
+    let repo = Repo::released();
+    repo.write(
+        "Cargo.toml",
+        &format!(
+            "{CARGO}\n[workspace]\nmembers = [\"crates/bot\"]\n\n[dependencies]\ndemo-bot = {{ path = \"crates/bot\", version = \"0.1.0\" }}\n"
+        ),
+    );
+    let bot = "[package]\nname = \"demo-bot\"\nversion = \"0.1.0\"\npublish = false\n";
+    repo.write("crates/bot/Cargo.toml", bot);
+    repo.commit("refactor: split the bot off", NOW - DAY + 60);
+    let plan = repo.plan(&Held::released(), None);
+    let manifests = find(&plan, "manifests");
+    assert_eq!(manifests.status, Status::Pass, "{manifests:#?}");
+    assert_eq!(
+        manifests.details,
+        ["crates/bot/Cargo.toml keeps a version of its own, 0.1.0: the release leaves it"]
+    );
+
+    repo.write(
+        "crates/bot/Cargo.toml",
+        &bot.replace("publish = false\n", ""),
+    );
+    repo.commit("build: let the bot out", NOW - DAY + 120);
+    let plan = repo.plan(&Held::released(), None);
+    assert_eq!(status(&plan, "manifests"), Status::Fail);
 }
 
 /// A product for one system: the installer of the others is not asked for, and

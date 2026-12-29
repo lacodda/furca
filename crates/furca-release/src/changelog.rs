@@ -20,13 +20,13 @@ use crate::error::Error;
 /// The configuration git-cliff reads at the root of a repository.
 pub const CLIFF: &str = "cliff.toml";
 
-/// Renders the section for `tag` from the commits since `since` (the last
-/// release's tag; the whole history for a first release), dated `seconds`
-/// after the epoch. Empty when the configuration shows none of the commits.
+/// Renders the section for `tag` from the commits none of the releases `told`
+/// has (the tags, the last release of the line first; the whole history for a
+/// first release), dated `seconds` after the epoch. Empty when the configuration shows none of the commits.
 pub(crate) fn section(
     root: &Path,
     repo: &Repository,
-    since: Option<&str>,
+    told: &[&str],
     tag: &str,
     seconds: i64,
 ) -> Result<String, Error> {
@@ -38,7 +38,7 @@ pub(crate) fn section(
     let mut commits = Vec::new();
     let mut types = BTreeSet::new();
     let mut head = None;
-    for commit in repo.history(since)? {
+    for commit in repo.history_beyond(told)? {
         let commit = commit?;
         head.get_or_insert_with(|| commit.id.clone());
         let message = repo.message(&commit.id)?;
@@ -71,7 +71,7 @@ pub(crate) fn section(
         commit_id: head,
         timestamp: Some(seconds),
         previous: Some(Box::new(Release {
-            version: since.map(str::to_owned),
+            version: told.first().map(|tag| (*tag).to_owned()),
             ..Release::default()
         })),
         repository: Some(root.to_string_lossy().into_owned()),

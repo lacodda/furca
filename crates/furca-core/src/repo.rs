@@ -93,6 +93,12 @@ impl Repository {
         self.inner.git_dir()
     }
 
+    /// The directory the repository keeps for all its worktrees together: the
+    /// one [`Repository::git_dir`] is, except in a linked worktree.
+    pub fn common_dir(&self) -> &Path {
+        self.inner.common_dir()
+    }
+
     /// Every path the index tracks, relative to the root of the working tree
     /// with `/` separators, in the index's own order. A repository without
     /// an index yet tracks nothing.

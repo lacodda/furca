@@ -5,6 +5,11 @@
  */
 export type Page = { draft: boolean, 
 /**
+ * It is marked as an early build: the forge does not offer it as the
+ * latest release.
+ */
+prerelease: boolean, 
+/**
  * The names of the files attached to it.
  */
 assets: Array<string>, url: string, };

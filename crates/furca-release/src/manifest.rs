@@ -86,6 +86,11 @@ pub struct Versions {
 /// lockfile. One the release publishes - `published` says which, by manifest -
 /// or whose manifest is listed by name is the product's after all.
 ///
+/// Where the root is a package itself its members write their versions out,
+/// and one that differs is a mistake - unless the member is `publish = false`:
+/// a crate nobody outside takes cannot go out under a wrong number, and it too
+/// may count for itself.
+///
 /// Among the JSON manifests a dependency on another one of them, written as
 /// an exact version, is the same number: a package that wraps the one beside
 /// it asks for the wrapper of its own release. A range, an alias or
@@ -192,11 +197,15 @@ fn cargo_versions(
     let mut bumped = Vec::new();
     // The directories of the members that keep a version of their own.
     let mut own_dirs = Vec::new();
+    let root_version = string_at(&tables[0].1, &["package", "version"]).map(str::to_owned);
     for (path, table) in &tables {
         let name = string_at(table, &["package", "name"]).map(str::to_owned);
         if let Some(version) = string_at(table, &["package", "version"]) {
             let written = field(path, &["package", "version"], version);
-            if shared.is_some() && !carried(path) {
+            let apart = shared.is_some()
+                || (root_version.as_deref().is_some_and(|root| root != version)
+                    && !is_published(table));
+            if apart && !carried(path) {
                 own_dirs.push(parent(path));
                 out.own.push(written);
                 continue;
@@ -256,6 +265,16 @@ fn cargo_versions(
         }
     }
     Ok(())
+}
+
+/// Whether a package may go to a registry at all: it does unless it says
+/// `publish = false`.
+fn is_published(table: &toml::Table) -> bool {
+    table
+        .get("package")
+        .and_then(|package| package.get("publish"))
+        .and_then(|publish| publish.as_bool())
+        != Some(false)
 }
 
 /// Whether `package.<key>` is `{ workspace = true }`.

@@ -28,8 +28,8 @@ use furca_core::{
 };
 use furca_release::hosting::forge_at as forge;
 use furca_release::{
-    Abandoned, Check, Config, Local, Output, Plan, Provider, Release, Report, Runner, Shops,
-    Sources, Status, Told, Verified,
+    Abandoned, CHANNELS, Check, Config, Due, Local, Occasion, Origin, Output, Plan, Provider,
+    Release, Report, Runner, Shops, Sources, Status, Told, Verified,
 };
 use serde::Serialize;
 
@@ -591,6 +591,22 @@ enum ReleaseCommand {
         #[arg(long)]
         install: bool,
     },
+    /// Say whether the commit checked out is a release to put out: for a CI that releases by itself.
+    Due {
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Say which version each update channel offers now, stable and alpha.
+    Channels {
+        #[command(flatten)]
+        common: Common,
+        /// Count this release as out: its page is about to be.
+        #[arg(long, value_name = "TAG", conflicts_with = "publish")]
+        with: Option<String>,
+        /// Put the list, `channels.json`, on the page of the latest stable release.
+        #[arg(long)]
+        publish: bool,
+    },
 }
 
 #[derive(Args)]
@@ -899,6 +915,17 @@ fn run(command: Command) -> Result<Answer, String> {
                 },
         } => release_verify(&common, tag, install),
         Command::Release {
+            command: ReleaseCommand::Due { common },
+        } => release_due(&common),
+        Command::Release {
+            command:
+                ReleaseCommand::Channels {
+                    common,
+                    with,
+                    publish,
+                },
+        } => release_channels(&common, with.as_deref(), publish),
+        Command::Release {
             command: ReleaseCommand::Plan { common },
         } => {
             let release = Release::open(&common.repo).map_err(|e| e.to_string())?;
@@ -1024,6 +1051,85 @@ fn release_verify(common: &Common, tag: Option<String>, install: bool) -> Result
     }
     emit(common.json, &verified, verified_text)?;
     Ok(if verified.ok { Answer::Yes } else { Answer::No })
+}
+
+/// Says whether there is a release to put out, to whoever reads it and to the
+/// workflow it runs in. No is an answer like any other here: most commits are
+/// no release, and none of them fails for it.
+fn release_due(common: &Common) -> Result<Answer, String> {
+    let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let due = Release::open(&common.repo)
+        .and_then(|release| {
+            release.due(&Occasion {
+                event: env("GITHUB_EVENT_NAME"),
+                // For a tag it names the tag, and nothing goes out from one.
+                branch: env("GITHUB_REF_NAME"),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    if let Some(outputs) = env("GITHUB_OUTPUT") {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&outputs)
+            .and_then(|mut file| file.write_all(due_outputs(&due).as_bytes()))
+            .map_err(|e| format!("could not write the outputs to {outputs}: {e}"))?;
+    }
+    emit(common.json, &due, |due| {
+        if due.due {
+            format!("{} {}", due.project, due.why)
+        } else {
+            format!("{} nothing to put out: {}", due.project, due.why)
+        }
+    })?;
+    Ok(Answer::Yes)
+}
+
+/// The outputs a workflow's step gives the jobs after it.
+fn due_outputs(due: &Due) -> String {
+    format!(
+        "due={}\nversion={}\ntag={}\nearly={}\n",
+        due.due, due.version, due.tag, due.early
+    )
+}
+
+fn release_channels(common: &Common, with: Option<&str>, publish: bool) -> Result<Answer, String> {
+    let release = Release::open(&common.repo).map_err(|e| e.to_string())?;
+    let (remote, url) = remote_of(release.repository())?;
+    let forge = forge(&url, Some(release.config().ci.provider))
+        .ok_or_else(|| not_a_forge(&remote, &url))?;
+    if !publish {
+        let channels = release
+            .channels(forge.as_ref(), with)
+            .map_err(|e| e.to_string())?;
+        // `--json` is the file itself, byte for byte what a release carries.
+        if common.json {
+            print!("{}", channels.text());
+        } else {
+            println!("{} {}", channels.project, channels.line());
+        }
+        return Ok(Answer::Yes);
+    }
+    let put_out = release
+        .publish_channels(forge.as_ref())
+        .map_err(|e| e.to_string())?;
+    if common.json {
+        print!("{}", put_out.channels.text());
+    } else {
+        println!("{} {}", put_out.channels.project, put_out.channels.line());
+    }
+    let told = match &put_out.on {
+        None => "no stable release is out yet, and the list goes on the page of one".to_owned(),
+        Some(on) if put_out.same => format!("{CHANNELS} on the page of {on} says it already"),
+        Some(on) => format!("{CHANNELS} is on the page of {on}"),
+    };
+    say("channels", &told);
+    Ok(if put_out.on.is_some() {
+        Answer::Yes
+    } else {
+        Answer::No
+    })
 }
 
 /// The remote the current branch follows, or `origin`, and its address.
@@ -1227,16 +1333,18 @@ fn plan_text(plan: &Plan) -> String {
                 .bump
                 .map(|b| format!(", a {} step", serde_word(&b)))
                 .unwrap_or_default();
+            let source = match proposed.source {
+                Origin::Next => "an early build, from the branch `next`".to_owned(),
+                source => format!("from the {}", serde_word(&source)),
+            };
             out.push(format!(
-                "{} {released} -> {}{step}, from the {}",
-                plan.project,
-                proposed.version,
-                serde_word(&proposed.source)
+                "{} {released} -> {}{step}, {source}",
+                plan.project, proposed.version,
             ));
         }
         None => out.push(format!("{} {released} -> nothing to propose", plan.project)),
     }
-    if let Some(stage) = &plan.stage {
+    for stage in plan.stage.iter().chain(&plan.together) {
         out.push(format!("stage v{} \"{}\"", stage.version, stage.title));
     }
     out.push(String::new());

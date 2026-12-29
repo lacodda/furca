@@ -33,7 +33,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::bump::{self, Touched};
 use crate::changelog;
-use crate::config::Provider;
+use crate::channels::{CHANNELS, PutOut};
+use crate::config::{PageAssets, Provider};
+use crate::due::release_subject;
 use crate::error::Error;
 use crate::hosting::{Forge, Page, Run, State, Waited, Watch, failures};
 use crate::install::{self, InstallTo, Machine, Order};
@@ -310,6 +312,13 @@ struct Checkpoint {
     tag: String,
     /// The last release's tag, if there is one.
     since: Option<String>,
+    /// The tags of the other line whose releases have told a part of what is
+    /// new since `since`, for an early build.
+    #[serde(default)]
+    beside: Vec<String>,
+    /// The record's stages that go out in this release, first to last.
+    #[serde(default)]
+    stages: Vec<Version>,
     branch: String,
     remote: String,
     /// The branch on the remote, as a full name.
@@ -380,6 +389,7 @@ impl Release {
         let mut report = Report::new(&self.config.project.name);
         let resumable = state.commit.is_some();
         let post = &self.config.post;
+        let early = version::is_early(&state.version);
         let passed = [
             ("plan", resumable),
             ("bump", resumable),
@@ -392,8 +402,11 @@ impl Release {
             ("mirrors", state.published.is_some()),
             ("publish", state.published.is_some()),
             ("verify", state.verified),
-            ("install", state.installed || post.install.is_none()),
-            ("deploy", state.deployed || post.deploy.is_none()),
+            (
+                "install",
+                state.installed || post.install.is_none() || early,
+            ),
+            ("deploy", state.deployed || post.deploy.is_none() || early),
         ];
         // A step counts only with every step before it: a commit pushed after
         // a red CI has its `green` behind it, and its place is that step again.
@@ -623,11 +636,8 @@ impl Release {
             );
             return Ok(None);
         }
-        let released = plan.released.as_ref().map(version::tag);
-        let since = match released {
-            Some(tag) if self.repo.commit(&tag).is_ok() => Some(tag),
-            _ => None,
-        };
+        let mut told = bumps.told.iter().cloned();
+        let since = told.next();
         report.mark(
             "plan",
             StepStatus::Done,
@@ -650,6 +660,13 @@ impl Release {
             version: proposed.version.clone(),
             tag: proposed.tag.clone(),
             since,
+            beside: told.collect(),
+            stages: plan
+                .stage
+                .iter()
+                .chain(&plan.together)
+                .map(|stage| stage.version.clone())
+                .collect(),
             branch: upstream.branch.clone(),
             remote: upstream.remote.clone(),
             merge: upstream.merge.clone(),
@@ -703,6 +720,7 @@ impl Release {
             fields,
             mentions,
             trigger,
+            told: _,
         } = bumps;
         if fields.is_empty() && mentions.is_empty() && trigger.is_none() {
             let Some(made) = self.after_bump(runner, report, state)? else {
@@ -932,7 +950,12 @@ impl Release {
         let section = changelog::section(
             &self.root,
             &self.repo,
-            state.since.as_deref(),
+            &state
+                .since
+                .iter()
+                .chain(&state.beside)
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
             &state.tag,
             seconds,
         )?;
@@ -1058,7 +1081,7 @@ impl Release {
         }
         let owned: Vec<String> = state.touched.iter().map(|t| t.path.clone()).collect();
         let paths: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let message = format!("chore(release): {}", state.tag);
+        let message = release_subject(&state.tag);
         let made = self
             .repo
             .git()
@@ -1614,8 +1637,7 @@ impl Release {
         // first publish is by hand, from this very commit, before the tag.
         let mut first = Vec::new();
         for package in self
-            .config
-            .package
+            .packages_of(&state.version)
             .iter()
             .filter(|_| remote.as_ref() != Some(&green))
         {
@@ -1815,6 +1837,8 @@ impl Release {
                 && listed
                     .names(&state.tag, &state.version)
                     .iter()
+                    // The list of channels is the run's own to put there.
+                    .filter(|name| *name != CHANNELS)
                     .all(|name| page.assets.contains(name))
         }))
     }
@@ -1850,10 +1874,18 @@ impl Release {
         // release page among them, still have to end green.
         let mut lines = Vec::new();
         let mut missing = self.missing_from_registries(runner.registries, &version)?;
-        let publish = self.config.ci.publish.clone();
+        let packages = self.packages_of(&version);
+        // An early build goes to no registry, and the workflow that publishes
+        // packages is not started for it.
+        let publish = self
+            .config
+            .ci
+            .publish
+            .clone()
+            .filter(|_| !packages.is_empty() || self.config.package.is_empty());
         // With no registries nothing is held, and the workflow is what puts the
         // release out at all: it is waited for like any other publish.
-        let held = !self.config.package.is_empty() && missing.is_empty();
+        let held = !packages.is_empty() && missing.is_empty();
         let keep = |run: &Run| {
             run.reference.as_deref() == Some(tag.as_str())
                 && !(held && publish.as_deref() == Some(run.workflow.as_str()))
@@ -1941,8 +1973,10 @@ impl Release {
             return Ok(false);
         }
 
+        lines.extend(self.put_channels_out(runner, forge));
+
         let mut registries: Vec<String> = Vec::new();
-        for package in &self.config.package {
+        for package in packages {
             let label = package.registry.label().to_owned();
             if !registries.contains(&label) {
                 registries.push(label);
@@ -1972,6 +2006,30 @@ impl Release {
         Ok(true)
     }
 
+    /// Puts the list of update channels right now that a release is out, where
+    /// `release.toml` has it on the page. What went wrong is said here, and
+    /// stops the run at `verify`, which reads the list as a product does.
+    fn put_channels_out(&self, runner: &Runner, forge: &dyn Forge) -> Vec<String> {
+        if !self
+            .config
+            .page
+            .as_ref()
+            .is_some_and(PageAssets::lists_channels)
+        {
+            return Vec::new();
+        }
+        let line = match self.publish_channels(forge) {
+            Ok(PutOut { channels, on, same }) => match on {
+                None => format!("{CHANNELS} waits for the first stable release"),
+                Some(_) if same => format!("{CHANNELS} says it already: {}", channels.line()),
+                Some(on) => format!("{CHANNELS} on the page of {on}: {}", channels.line()),
+            },
+            Err(error) => format!("{CHANNELS} is as it was: {error}"),
+        };
+        runner.say("publish", &line);
+        vec![line]
+    }
+
     /// The packages whose registry does not hold `version` yet.
     fn missing_from_registries(
         &self,
@@ -1979,7 +2037,7 @@ impl Release {
         version: &Version,
     ) -> Result<Vec<String>, Error> {
         let mut missing = Vec::new();
-        for package in &self.config.package {
+        for package in self.packages_of(version) {
             let held = registries
                 .versions(package.registry, &package.name)?
                 .unwrap_or_default();
@@ -2080,6 +2138,15 @@ impl Release {
             );
             return Ok(true);
         };
+        if version::is_early(&state.version) {
+            report.mark(
+                "install",
+                StepStatus::Skipped,
+                "an early build is not installed: the stable release stays".to_owned(),
+                Vec::new(),
+            );
+            return Ok(true);
+        }
         if state.installed {
             report.mark(
                 "install",
@@ -2150,6 +2217,15 @@ impl Release {
             );
             return Ok(true);
         }
+        if version::is_early(&state.version) {
+            report.mark(
+                "deploy",
+                StepStatus::Skipped,
+                "an early build is not deployed: the stable release stays".to_owned(),
+                Vec::new(),
+            );
+            return Ok(true);
+        }
         if state.deployed {
             report.mark(
                 "deploy",
@@ -2203,7 +2279,7 @@ impl Release {
         state: &Checkpoint,
         forge: &dyn Forge,
     ) {
-        if self.config.post.install.is_none() && self.config.post.deploy.is_none() {
+        if !state.installed && !state.deployed {
             report.mark(
                 "notes",
                 StepStatus::Skipped,
@@ -2272,19 +2348,20 @@ impl Release {
             registries: state.published.clone().unwrap_or_default(),
             installed: state.installed,
             deployed: state.deployed,
+            stages: state.stages.clone(),
             text: format!(
                 "released by `furca release run` from {}; every shop window checked",
                 state.commit.as_deref().map(short).unwrap_or_default()
             ),
         };
         match record.shipped(&self.config.project.name, &self.root, &shipped) {
-            Ok(()) => {
+            Ok(lines) => {
                 runner.say("record", &format!("{} shipped", state.tag));
                 report.mark(
                     "record",
                     StepStatus::Done,
                     format!("the record has {} as shipped", state.tag),
-                    Vec::new(),
+                    lines,
                 );
             }
             Err(why) => report.mark("record", StepStatus::Skipped, why, Vec::new()),

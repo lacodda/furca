@@ -246,7 +246,7 @@ impl Watch<'_> {
 mod tests {
     use std::cell::{Cell, RefCell};
 
-    use super::super::{Job, Page};
+    use super::super::{Job, Listed, Page};
     use super::*;
 
     /// A forge that answers from a script, one answer per question about the
@@ -296,7 +296,16 @@ mod tests {
         fn drop_drafts(&self, _tag: &str) -> Result<usize, Unanswered> {
             Ok(0)
         }
+        fn releases(&self) -> Result<Vec<Listed>, Unanswered> {
+            Ok(Vec::new())
+        }
+        fn attach(&self, _tag: &str, _name: &str, _bytes: &[u8]) -> Result<(), Unanswered> {
+            Ok(())
+        }
         fn actions_url(&self) -> String {
+            String::new()
+        }
+        fn page_url(&self, _tag: &str) -> String {
             String::new()
         }
         fn pace(&self) -> Pace {

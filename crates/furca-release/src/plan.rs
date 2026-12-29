@@ -51,6 +51,9 @@ pub(crate) struct Bumps {
     pub mentions: Vec<Mention>,
     /// The publish workflow whose held tag trigger the bump puts back.
     pub trigger: Option<String>,
+    /// The tags whose releases have told their commits already, the previous
+    /// release of the line first: the changelog's section starts after them.
+    pub told: Vec<String>,
 }
 
 /// What the next release is, what stands in its way and what a run does.
@@ -63,8 +66,11 @@ pub struct Plan {
     #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub released: Option<Version>,
     pub proposed: Option<Proposal>,
-    /// The stage the record says is being built.
+    /// The stage the record says goes out next. An early build closes none.
     pub stage: Option<Stage>,
+    /// The other stages that are assembled: they go out in this release too,
+    /// under its number.
+    pub together: Vec<Stage>,
     /// Commits since the last release, newest first.
     pub changes: Vec<Change>,
     pub tally: Tally,
@@ -105,8 +111,11 @@ pub enum Origin {
     Record,
     /// The commits since the last release.
     Commits,
-    /// The manifests, for a first release.
+    /// The manifests: for a first release, and for a milestone whose early
+    /// builds they carry.
     Manifests,
+    /// The early build after the last one, on the branch `next`.
+    Next,
 }
 
 /// One thing that has to hold before a release.
@@ -345,12 +354,8 @@ impl Release {
         }
         let released = taken.iter().filter(|v| v.pre.is_empty()).max().cloned();
 
-        let changes = self.changes(released_tag.as_ref().map(|(_, tag)| tag.as_str()))?;
-        let tally = Tally::of(&changes);
-        let needed = commits::needed(&changes);
-
         let tracked: BTreeSet<String> = self.repo.tracked_paths()?.into_iter().collect();
-        let versions = self.versions(&|path| tracked.contains(path))?;
+        let versions = self.versions(&|p| tracked.contains(p))?;
         let written: BTreeSet<&str> = versions.fields.iter().map(|f| f.version.as_str()).collect();
         let written_one = (written.len() == 1)
             .then(|| written.iter().next().and_then(|v| Version::parse(v).ok()))
@@ -358,56 +363,156 @@ impl Release {
 
         let reading = sources
             .record
-            .map(|record| record.read(&config.project.name, &self.root));
-        let stage = match &reading {
-            Some(Reading::Read { stage, .. }) => Some(stage.clone()),
-            _ => None,
+            .map(|record| record.read(&self.config.project.name, &self.root));
+
+        // On the branch `next` a release is an early build, whatever the
+        // record and the commits say of the stable line - of the version the
+        // builds before it led to, the files say or the record has in mind,
+        // and of the next major one when nobody has named it yet.
+        let milestone = (self.repo.head()?.branch.as_deref() == Some(version::NEXT)).then(|| {
+            let ahead = |to: &Version| released.as_ref().is_none_or(|r| to > r);
+            let by_tags = tags
+                .iter()
+                .map(|(v, _)| v)
+                .filter(|v| version::is_early(v))
+                .max()
+                .map(version::leads_to);
+            let by_files = written_one
+                .as_ref()
+                .filter(|v| version::is_early(v))
+                .map(version::leads_to);
+            let by_record = match &reading {
+                Some(Reading::Read { milestone, .. }) => milestone.clone(),
+                _ => None,
+            };
+            [by_tags, by_files, by_record]
+                .into_iter()
+                .flatten()
+                .find(ahead)
+                .unwrap_or_else(|| Version::new(released.as_ref().map_or(0, |v| v.major) + 1, 0, 0))
+        });
+        let early_tag = milestone.as_ref().and_then(|milestone| {
+            let last = version::last_early(milestone, tags.iter().map(|(v, _)| v))?;
+            tags.iter().find(|(v, _)| v == last).cloned()
+        });
+        let previous = early_tag.as_ref().or(released_tag.as_ref());
+        let mut told: Vec<String> = Vec::new();
+        for (_, tag) in early_tag.iter().chain(&released_tag) {
+            told.push(tag.clone());
+        }
+
+        let changes = self.changes(&told)?;
+        let tally = Tally::of(&changes);
+        let needed = commits::needed(&changes);
+
+        let (stage, together) = match &reading {
+            Some(Reading::Read {
+                stage, together, ..
+            }) if milestone.is_none() => (Some(stage.clone()), together.clone()),
+            _ => (None, Vec::new()),
         };
 
-        let proposed = propose(
-            released.as_ref(),
-            needed,
-            stage.as_ref(),
-            written_one.as_ref(),
-        );
-
-        let mut checks = vec![
-            number_check(
+        let proposed = match &milestone {
+            Some(milestone) => (!changes.is_empty()).then(|| {
+                let version =
+                    version::next_early(milestone, version::last_early(milestone, &taken));
+                Proposal {
+                    tag: version::tag(&version),
+                    bump: None,
+                    version,
+                    source: Origin::Next,
+                }
+            }),
+            None => propose(
                 released.as_ref(),
                 needed,
-                proposed.as_ref(),
-                &taken,
-                &tags,
-                &stage,
+                stage.as_ref(),
+                written_one.as_ref(),
             ),
-            commits_check(
-                released_tag.as_ref().map(|(_, t)| t.as_str()),
-                &changes,
-                &tally,
-            ),
+        };
+        // What the files may say before the bump: the last release, whether a
+        // tag or only a registry knows it, and the last early build where it
+        // leads to the number proposed.
+        let mut from: Vec<Version> = released.iter().cloned().collect();
+        from.extend(released_tag.iter().map(|(v, _)| v.clone()));
+        let mut written_from = from.clone();
+        written_from.extend(early_tag.iter().map(|(v, _)| v.clone()));
+        if let (Some(one), Some(next)) = (&written_one, &proposed)
+            && version::is_early(one)
+            && version::leads_to(one) == next.version
+        {
+            written_from.push(one.clone());
+        }
+
+        let mut checks = vec![
+            match (&milestone, &proposed) {
+                (Some(milestone), Some(proposed)) => {
+                    let summary =
+                        format!("{} is the next early build of {milestone}", proposed.tag);
+                    // An early build older than the stable release takes back
+                    // what that one mended.
+                    match released_tag.as_ref().filter(|(_, tag)| !self.has(tag)) {
+                        Some((_, tag)) => check(
+                            "number",
+                            Status::Warn,
+                            summary,
+                            vec![format!(
+                                "{tag} is not merged into {}: what it brought is not in this build",
+                                version::NEXT
+                            )],
+                        ),
+                        None => check("number", Status::Pass, summary, Vec::new()),
+                    }
+                }
+                _ => number_check(
+                    released.as_ref(),
+                    needed,
+                    proposed.as_ref(),
+                    &taken,
+                    stage.as_ref(),
+                ),
+            },
+            commits_check(previous.map(|(_, t)| t.as_str()), &changes, &tally),
             self.stack_check(sources.now)?,
         ];
         let (manifests, bump_fields) =
-            self.manifests_check(&versions, released.as_ref(), proposed.as_ref())?;
+            self.manifests_check(&versions, &written_from, proposed.as_ref())?;
         checks.push(manifests);
         checks.push(self.readme_check()?);
         checks.push(self.descriptions_check()?);
-        let (texts, bump_texts) = self.texts_check(released.as_ref(), proposed.as_ref())?;
+        let (texts, bump_texts) = if milestone.is_some() {
+            // Whoever reads the documentation is on the stable release.
+            let check = check(
+                "texts",
+                Status::Pass,
+                "an early build leaves the texts at the stable release".to_owned(),
+                Vec::new(),
+            );
+            (check, Vec::new())
+        } else {
+            self.texts_check(&from, proposed.as_ref())?
+        };
         checks.push(texts);
         let bumped = proposed
             .as_ref()
             .is_some_and(|p| written_one.as_ref() == Some(&p.version));
-        checks.push(self.changelog_check(released.as_ref(), proposed.as_ref(), bumped)?);
-        checks.push(registries_check(
-            &asked,
-            sources.registries.is_some(),
-            released_tag.as_ref(),
-        ));
+        let last = previous.map(|(v, _)| v).or(released.as_ref());
+        checks.push(self.changelog_check(last, proposed.as_ref(), bumped)?);
+        checks.push(if milestone.is_some() {
+            check(
+                "registries",
+                Status::Pass,
+                "an early build goes to no registry".to_owned(),
+                Vec::new(),
+            )
+        } else {
+            registries_check(&asked, sources.registries.is_some(), released_tag.as_ref())
+        });
         checks.push(self.remote_check()?);
         let (trigger, put_back) = self.trigger_check(proposed.as_ref())?;
         checks.push(trigger);
         checks.push(self.installers_check()?);
-        checks.push(record_check(reading.as_ref()));
+        checks.push(record_check(reading.as_ref(), milestone.is_some()));
 
         let ready = checks.iter().all(|c| c.status != Status::Fail);
         let to = proposed.as_ref().map(|p| p.version.to_string());
@@ -447,17 +552,24 @@ impl Release {
             gate: config.gate.commands.clone(),
             commit: proposed
                 .as_ref()
-                .map(|p| format!("chore(release): {}", p.tag)),
+                .map(|p| crate::due::release_subject(&p.tag)),
             ci: CiStep {
                 provider: config.ci.provider,
                 workflow: config.ci.workflow.clone(),
                 one_pass: self.releases_in_one_pass(),
-                publish: config.ci.publish.clone(),
+                // The workflow that publishes packages has nothing to do
+                // with an early build; one that makes the page does.
+                publish: config
+                    .ci
+                    .publish
+                    .clone()
+                    .filter(|_| milestone.is_none() || config.package.is_empty()),
             },
             tag: proposed.as_ref().map(|p| p.tag.clone()),
             mirrors: self.mirrors()?,
             publish: asked
                 .iter()
+                .filter(|_| milestone.is_none())
                 .map(|state| Publish {
                     registry: state.registry,
                     name: state.name.clone(),
@@ -469,7 +581,12 @@ impl Release {
                 })
                 .collect(),
             verify: self.verify_plan(proposed.as_ref()),
-            post: config.post.clone(),
+            // The owner's own install and stand stay on the stable line.
+            post: if milestone.is_some() {
+                Post::default()
+            } else {
+                config.post.clone()
+            },
         };
 
         let would = would(&config.project.name, proposed.as_ref(), &steps);
@@ -478,6 +595,7 @@ impl Release {
             released,
             proposed,
             stage,
+            together,
             changes,
             tally,
             checks,
@@ -489,6 +607,7 @@ impl Release {
             fields: bump_fields,
             mentions: bump_texts,
             trigger: put_back.map(|(path, _)| path),
+            told,
         };
         Ok((plan, bumps))
     }
@@ -523,10 +642,24 @@ impl Release {
             .collect())
     }
 
-    fn changes(&self, since: Option<&str>) -> Result<Vec<Change>, Error> {
+    /// Whether `HEAD` holds what the tag `tag` names.
+    fn has(&self, tag: &str) -> bool {
+        let of = |name: &str| self.repo.commit(name).ok().map(|commit| commit.id);
+        match (of(tag), of("HEAD")) {
+            (Some(tag), Some(head)) => self.repo.is_ancestor(&tag, &head).unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    fn changes(&self, told: &[String]) -> Result<Vec<Change>, Error> {
+        let told: Vec<&str> = told.iter().map(String::as_str).collect();
         let mut changes = Vec::new();
-        for commit in self.repo.history(since)? {
+        for commit in self.repo.history_beyond(&told)? {
             let commit = commit?;
+            // A merge brings in what is told by itself.
+            if commit.parents.len() > 1 {
+                continue;
+            }
             let message = self.repo.message(&commit.id)?;
             changes.push(Change::read(commit.id, commit.subject, &message));
         }
@@ -614,7 +747,7 @@ impl Release {
     fn manifests_check(
         &self,
         versions: &manifest::Versions,
-        released: Option<&Version>,
+        from: &[Version],
         proposed: Option<&Proposal>,
     ) -> Result<(Check, Vec<Field>), Error> {
         let mut details = versions.problems.clone();
@@ -639,18 +772,17 @@ impl Release {
                     versions.fields.len(),
                     next.map(ToString::to_string).unwrap_or_default()
                 );
-            } else if one.is_some() && one.as_ref() == released {
+            } else if let Some(one) = one.filter(|one| from.contains(one)) {
                 bump = versions.fields.clone();
                 summary = format!(
-                    "{} fields say {}, the bump rewrites them",
+                    "{} fields say {one}, the bump rewrites them",
                     versions.fields.len(),
-                    released.map(ToString::to_string).unwrap_or_default()
                 );
             } else {
                 summary = format!(
                     "the manifests say {}, which is neither the last release ({}) nor the next ({})",
                     written.iter().next().copied().unwrap_or_default(),
-                    released.map_or("none".to_owned(), ToString::to_string),
+                    from.first().map_or("none".to_owned(), ToString::to_string),
                     next.map_or("none".to_owned(), ToString::to_string),
                 );
                 details.push(summary.clone());
@@ -927,7 +1059,7 @@ impl Release {
     /// else is stale. Returns the mentions the bump rewrites.
     fn texts_check(
         &self,
-        released: Option<&Version>,
+        from: &[Version],
         proposed: Option<&Proposal>,
     ) -> Result<(Check, Vec<Mention>), Error> {
         let mut names = vec![self.config.project.name.clone()];
@@ -960,9 +1092,9 @@ impl Release {
                     history += 1;
                 } else if Some(&version) == next {
                     current += 1;
-                } else if Some(&version) == released {
+                } else if from.contains(&version) {
                     bump.push(mention);
-                } else if next.or(released).is_some_and(|edge| &version > edge) {
+                } else if next.or(from.first()).is_some_and(|edge| &version > edge) {
                     ahead.push(mention);
                 } else {
                     stale.push(mention);
@@ -1121,6 +1253,30 @@ impl Release {
             source,
         })?;
         let tag = proposed.map_or_else(|| "v0.0.0".to_owned(), |p| p.tag.clone());
+        // Packages wait for the stable release: a registry's `latest` would
+        // move to an early build, and a number there cannot be taken back.
+        if proposed.is_some_and(|p| p.source == Origin::Next) && !self.config.package.is_empty() {
+            let starts = !self.releases_in_one_pass()
+                && matches!(workflow::starts(&text, &tag), Ok(Starts::Yes));
+            let check = if starts {
+                check(
+                    "trigger",
+                    Status::Fail,
+                    format!(
+                        "pushing {tag} starts {publish}, and an early build goes to no registry"
+                    ),
+                    vec!["leave such tags out of it: `tags: ['v*', '!v*-*']`".to_owned()],
+                )
+            } else {
+                check(
+                    "trigger",
+                    Status::Pass,
+                    format!("{publish} stays out of an early build"),
+                    Vec::new(),
+                )
+            };
+            return Ok((check, None));
+        }
         // A tag a workflow pushes with the token it is given starts no other
         // workflow: GitHub's guard against runs that start each other. What is
         // to follow such a tag has to be started by name.
@@ -1310,8 +1466,20 @@ impl Release {
         } else {
             lines.push("release page: out, not a draft".to_owned());
         }
-        for package in &self.config.package {
-            lines.push(format!("{}: {}", package.registry.label(), package.name));
+        if proposed.is_some_and(|p| version::is_early(&p.version)) {
+            lines.push("release page: marked as a pre-release".to_owned());
+        } else {
+            for package in &self.config.package {
+                lines.push(format!("{}: {}", package.registry.label(), package.name));
+            }
+        }
+        if self
+            .config
+            .page
+            .as_ref()
+            .is_some_and(|p| p.lists_channels())
+        {
+            lines.push("the list of channels names it".to_owned());
         }
         lines.push("the links the manifests show".to_owned());
         lines
@@ -1330,20 +1498,49 @@ struct Asked {
     versions: Result<Option<Vec<Version>>, String>,
 }
 
-/// The number: from the record when it has a stage, else from the commits,
-/// else (first release) from the manifests.
+/// The number: the next free one, always. The record's stage says which when
+/// its number is one step after the last release and allows what was
+/// committed; otherwise the stage still says how big the step is, and the
+/// number is counted - a stage whose number is taken, or that would leave a
+/// hole because the stage before it never went out, is no reason to stop
+/// (ADR 0030). Without a record the commits say, and for a first release the
+/// manifests.
 fn propose(
     released: Option<&Version>,
     needed: Option<Bump>,
     stage: Option<&Stage>,
     written: Option<&Version>,
 ) -> Option<Proposal> {
-    let (version, source) = if let Some(stage) = stage {
-        (stage.version.clone(), Origin::Record)
-    } else if let Some(released) = released {
-        (needed?.apply(released), Origin::Commits)
-    } else {
-        (written?.clone(), Origin::Manifests)
+    let (version, source) = match (released, stage) {
+        (None, Some(stage)) => (stage.version.clone(), Origin::Record),
+        (None, None) => (version::leads_to(written?), Origin::Manifests),
+        (Some(released), stage) => {
+            // A milestone merged into the stable line says so in its files.
+            let milestone = written
+                .filter(|w| version::is_early(w))
+                .map(version::leads_to)
+                .filter(|to| Bump::between(released, to).is_some());
+            let ahead = stage.filter(|stage| stage.version > *released);
+            let fits = ahead.filter(|stage| {
+                Bump::between(released, &stage.version)
+                    .is_some_and(|step| needed.is_none_or(|n| step.covers(n, released)))
+            });
+            if let Some(stage) = fits {
+                (stage.version.clone(), Origin::Record)
+            } else if let Some(milestone) = milestone {
+                (milestone, Origin::Manifests)
+            } else {
+                let by_stage =
+                    ahead.map(|stage| exact_step(size_of(&stage.version, released), released));
+                let by_commits = needed.map(|needed| needed.apply(released));
+                let source = if by_stage > by_commits {
+                    Origin::Record
+                } else {
+                    Origin::Commits
+                };
+                (by_stage.max(by_commits)?, source)
+            }
+        }
     };
     Some(Proposal {
         tag: version::tag(&version),
@@ -1353,44 +1550,43 @@ fn propose(
     })
 }
 
+/// How big a step a stage numbered `version` stands for, whatever numbers lie
+/// between it and `released`.
+fn size_of(version: &Version, released: &Version) -> Bump {
+    if version.major > released.major {
+        Bump::Major
+    } else if version.minor > released.minor {
+        Bump::Minor
+    } else {
+        Bump::Patch
+    }
+}
+
 fn number_check(
     released: Option<&Version>,
     needed: Option<Bump>,
     proposed: Option<&Proposal>,
     taken: &BTreeSet<Version>,
-    tags: &[(Version, String)],
-    stage: &Option<Stage>,
+    stage: Option<&Stage>,
 ) -> Check {
     let Some(proposed) = proposed else {
         return check(
             "number",
             Status::Fail,
-            "nothing to propose: no commits since the last release and no stage in the record"
-                .to_owned(),
+            match stage {
+                Some(stage) => format!(
+                    "nothing to propose: v{} is out, and nothing has been committed since",
+                    stage.version
+                ),
+                None => {
+                    "nothing to propose: no commits since the last release and no stage in the record"
+                        .to_owned()
+                }
+            },
             Vec::new(),
         );
     };
     let next = &proposed.version;
-    let mut details = Vec::new();
-
-    if taken.contains(&version::plain(next)) {
-        let by_tag = tags.iter().any(|(v, _)| v == next);
-        return check(
-            "number",
-            Status::Fail,
-            format!(
-                "{} is taken {}",
-                proposed.tag,
-                if by_tag { "by a tag" } else { "in a registry" }
-            ),
-            if stage.is_some() {
-                vec!["the record's stage names a released number; rename the stage".to_owned()]
-            } else {
-                Vec::new()
-            },
-        );
-    }
-
     let Some(released) = released else {
         return check(
             "number",
@@ -1399,44 +1595,30 @@ fn number_check(
             Vec::new(),
         );
     };
-    let Some(step) = proposed.bump else {
-        let free = [Bump::Patch, Bump::Minor, Bump::Major]
-            .map(|b| version::tag(&exact_step(b, released)))
-            .join(", ");
-        return check(
-            "number",
-            Status::Fail,
-            if next > released {
-                format!(
-                    "{} skips a number after v{released}; the next free are {free}",
-                    proposed.tag
-                )
-            } else {
-                format!("{} is below the last release, v{released}", proposed.tag)
-            },
-            if stage.is_some() {
-                vec![
-                    "the number is the next free one, not the stage's: rename the stage".to_owned(),
-                ]
-            } else {
-                Vec::new()
-            },
-        );
-    };
-    if let Some(needed) = needed
-        && !step.covers(needed, released)
-    {
-        return check(
-            "number",
-            Status::Fail,
+    let step = proposed.bump.map(bump_word).unwrap_or_default();
+    let summary = format!("{} is free: a {step} step after v{released}", proposed.tag);
+    let mut details = Vec::new();
+    // The number the record had in mind is not the one that is free. The
+    // release takes the free one and the record is told, so this is worth
+    // reading and stops nothing.
+    if let Some(stage) = stage.filter(|stage| stage.version != *next) {
+        let named = version::tag(&stage.version);
+        let title = &stage.title;
+        details.push(if stage.version <= *released || taken.contains(&stage.version) {
+            format!("the record's {named} \"{title}\" is out already")
+        } else if Bump::between(released, &stage.version).is_none() {
             format!(
-                "the commits carry a {} change, more than {} allows after v{released}; {} at least",
-                bump_word(needed),
-                proposed.tag,
-                version::tag(&needed.apply(released))
-            ),
-            Vec::new(),
-        );
+                "the record's {named} \"{title}\" would skip a number: it goes out as {}, and the record is told",
+                proposed.tag
+            )
+        } else {
+            format!(
+                "the commits carry a {} change, more than the record's {named} \"{title}\" allows: it goes out as {}, and the record is told",
+                needed.map(bump_word).unwrap_or_default(),
+                proposed.tag
+            )
+        });
+        return check("number", Status::Warn, summary, details);
     }
     if proposed.source == Origin::Record
         && let Some(needed) = needed
@@ -1449,16 +1631,7 @@ fn number_check(
             ));
         }
     }
-    check(
-        "number",
-        Status::Pass,
-        format!(
-            "{} is free: a {} step after v{released}",
-            proposed.tag,
-            bump_word(step)
-        ),
-        details,
-    )
+    check("number", Status::Pass, summary, details)
 }
 
 fn commits_check(since: Option<&str>, changes: &[Change], tally: &Tally) -> Check {
@@ -1585,7 +1758,7 @@ fn registries_check(
     check("registries", status, summary, details)
 }
 
-fn record_check(reading: Option<&Reading>) -> Check {
+fn record_check(reading: Option<&Reading>, early: bool) -> Check {
     match reading {
         None => check(
             "record",
@@ -1596,15 +1769,36 @@ fn record_check(reading: Option<&Reading>) -> Check {
         Some(Reading::Absent(why)) => check(
             "record",
             Status::Warn,
-            format!("no stage from the record ({why}); the number comes from the commits"),
+            if early {
+                format!("the record will not hear of it: {why}")
+            } else {
+                format!("no stage from the record ({why}); the number comes from the commits")
+            },
             Vec::new(),
         ),
-        Some(Reading::Read { stage }) => check(
+        Some(Reading::Read { .. }) if early => check(
             "record",
             Status::Pass,
-            format!("stage v{} \"{}\"", stage.version, stage.title),
+            "an early build closes no stage of the record".to_owned(),
             Vec::new(),
         ),
+        Some(Reading::Read {
+            stage, together, ..
+        }) => {
+            let named = |stage: &Stage| format!("v{} \"{}\"", stage.version, stage.title);
+            check(
+                "record",
+                Status::Pass,
+                match together.len() {
+                    0 => format!("stage {}", named(stage)),
+                    n => format!("{} stages are assembled and go out together", n + 1),
+                },
+                match together.len() {
+                    0 => Vec::new(),
+                    _ => std::iter::once(stage).chain(together).map(named).collect(),
+                },
+            )
+        }
     }
 }
 
@@ -1717,41 +1911,62 @@ mod tests {
         let stage = stage_version.map(stage);
         let proposed = propose(Some(&v(released)), needed, stage.as_ref(), None);
         let taken: BTreeSet<Version> = [v(released)].into();
-        let tags = vec![(v(released), format!("v{released}"))];
         number_check(
             Some(&v(released)),
             needed,
             proposed.as_ref(),
             &taken,
-            &tags,
-            &stage,
+            stage.as_ref(),
         )
     }
 
     #[test]
-    fn a_stage_that_skips_a_number_is_refused() {
+    fn a_stage_that_skips_a_number_goes_out_under_the_free_one() {
         let check = number("0.5.0", Some(Bump::Minor), Some("0.7.0"));
-        assert_eq!(check.status, Status::Fail, "{check:?}");
-        assert!(check.summary.contains("v0.6.0"), "{}", check.summary);
+        assert_eq!(check.status, Status::Warn, "{check:?}");
+        assert!(check.summary.starts_with("v0.6.0 is free"), "{check:?}");
+        assert!(check.details[0].contains("v0.7.0"), "{check:?}");
+        // The stage stands for a minor step even when all it holds is fixes.
+        let check = number("0.5.0", Some(Bump::Patch), Some("0.7.0"));
+        assert!(check.summary.starts_with("v0.6.0 is free"), "{check:?}");
+        let check = number("0.5.0", None, Some("0.5.4"));
+        assert!(check.summary.starts_with("v0.5.1 is free"), "{check:?}");
     }
 
     #[test]
-    fn a_stage_that_names_a_released_number_is_refused() {
+    fn a_stage_that_is_out_leaves_the_number_to_the_commits() {
         let check = number("0.5.0", Some(Bump::Minor), Some("0.5.0"));
+        assert_eq!(check.status, Status::Warn);
+        assert!(check.summary.starts_with("v0.6.0 is free"), "{check:?}");
+        assert!(check.details[0].contains("is out already"), "{check:?}");
+        // Out, and nothing new: there is no release to make.
+        let check = number("0.5.0", None, Some("0.5.0"));
         assert_eq!(check.status, Status::Fail);
-        assert!(check.summary.contains("taken"), "{}", check.summary);
+        assert!(check.summary.contains("nothing to propose"), "{check:?}");
     }
 
     #[test]
-    fn a_stage_too_small_for_its_commits_is_refused() {
+    fn a_stage_too_small_for_its_commits_goes_out_as_the_bigger_step() {
         let check = number("1.4.0", Some(Bump::Minor), Some("1.4.1"));
-        assert_eq!(check.status, Status::Fail, "{check:?}");
-        assert!(check.summary.contains("v1.5.0"), "{}", check.summary);
+        assert_eq!(check.status, Status::Warn, "{check:?}");
+        assert!(check.summary.starts_with("v1.5.0 is free"), "{check:?}");
         // Before 1.0 a minor step carries a breaking change.
         assert_eq!(
             number("0.4.0", Some(Bump::Major), Some("0.5.0")).status,
             Status::Pass
         );
+    }
+
+    #[test]
+    fn a_milestone_merged_into_the_stable_line_gives_the_number() {
+        let p = propose(
+            Some(&v("1.9.0")),
+            Some(Bump::Minor),
+            None,
+            Some(&v("2.0.0-alpha.7")),
+        )
+        .expect("a proposal");
+        assert_eq!((p.version, p.source), (v("2.0.0"), Origin::Manifests));
     }
 
     #[test]
