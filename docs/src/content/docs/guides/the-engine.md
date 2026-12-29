@@ -28,7 +28,9 @@ holds for it too. See
 and, for why a run is redone before its commit and resumed after it,
 [ADR 0007](https://github.com/lacodda/furca/blob/main/docs/adr/0007-a-release-run-is-redone-before-its-commit-and-resumed-after.md);
 for why the steps after the tag prove what they did,
-[ADR 0008](https://github.com/lacodda/furca/blob/main/docs/adr/0008-after-the-tag-the-run-proves-what-went-out.md).
+[ADR 0008](https://github.com/lacodda/furca/blob/main/docs/adr/0008-after-the-tag-the-run-proves-what-went-out.md);
+for which number a release takes and what the branch `next` puts out,
+[ADR 0030](https://github.com/lacodda/furca/blob/main/docs/adr/0030-a-number-is-the-next-free-one-and-next-puts-out-early-builds.md).
 
 ## Mutations
 
