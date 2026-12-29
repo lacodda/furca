@@ -9,6 +9,7 @@
 //! "no" (a release plan that is not ready, a run that stopped, CI that is
 //! not green), 2 when it could not answer at all - the same split as `grep`.
 
+mod checks;
 mod line;
 mod merge;
 mod reach;
@@ -25,7 +26,7 @@ use clap::{Args, Parser, Subcommand};
 use furca_core::{
     FastForward, FileChange, Log, Patch, Proceed, Reconcile, Refs, Remotes, Repository, Tips,
 };
-use furca_release::hosting::{Run, Waited, forge_at as forge};
+use furca_release::hosting::forge_at as forge;
 use furca_release::{
     Check, Config, Local, Output, Plan, Provider, Release, Report, Runner, Shops, Sources, Status,
     Told, Verified,
@@ -348,13 +349,19 @@ enum Command {
         #[command(flatten)]
         common: Common,
     },
-    /// Show the CI runs on a commit and how they ended.
+    /// Show the CI runs on a commit, and why one that failed did.
     Checks {
         #[command(flatten)]
         common: Common,
         /// The commit: an id, a branch, a tag. Defaults to HEAD.
         #[arg(default_value = "HEAD")]
         revision: String,
+        /// Wait until every run has ended or one has failed.
+        #[arg(long)]
+        wait: bool,
+        /// Start the jobs that failed, or had no machine, again.
+        #[arg(long)]
+        rerun: bool,
     },
     /// Show where every repository of the line stands: uncommitted, unpushed, unreleased.
     Line {
@@ -842,7 +849,12 @@ fn run(command: Command) -> Result<Answer, String> {
             reach::push(&common, &to, force_with_lease, wait_ci)
         }
         Command::Remote { command, common } => reach::remote(command, &common),
-        Command::Checks { common, revision } => checks(&common, &revision),
+        Command::Checks {
+            common,
+            revision,
+            wait,
+            rerun,
+        } => checks::checks(&common, &revision, wait, rerun),
         Command::Release {
             command: ReleaseCommand::Run { common },
         } => release_run(&common, false),
@@ -912,12 +924,12 @@ fn release_run(common: &Common, resume: bool) -> Result<Answer, String> {
     let machine = Local {
         output: output_for(common),
     };
-    let mut progress = |told: Told| {
+    let progress = |told: Told| {
         if let Told::Said { step, line } = told {
             say(step, &line);
         }
     };
-    let mut runner = Runner {
+    let runner = Runner {
         registries: &http,
         web: &http,
         record: Some(&furca_release::Rigger),
@@ -925,12 +937,12 @@ fn release_run(common: &Common, resume: bool) -> Result<Answer, String> {
         machine: &machine,
         now: &std::time::SystemTime::now,
         sleep: &std::thread::sleep,
-        tell: &mut progress,
+        tell: &progress,
     };
     let report = if resume {
-        release.resume(&mut runner)
+        release.resume(&runner)
     } else {
-        release.run(&mut runner)
+        release.run(&runner)
     }
     .map_err(|e| e.to_string())?;
     emit(common.json, &report, report_text)?;
@@ -995,35 +1007,6 @@ fn remote_of(repo: &Repository) -> Result<(String, String), String> {
     }
 }
 
-/// What `checks` read, for `--json`.
-#[derive(Serialize)]
-struct Checks {
-    commit: String,
-    runs: Vec<Run>,
-    /// Every run has ended and none of them failed.
-    green: bool,
-}
-
-fn checks(common: &Common, revision: &str) -> Result<Answer, String> {
-    let repo = open(&common.repo)?;
-    let commit = repo.commit(revision).map_err(|e| e.to_string())?.id;
-    let (remote, url) = remote_of(&repo)?;
-    let forge = forge(&url, provider_of(&repo)).ok_or_else(|| not_a_forge(&remote, &url))?;
-    let runs = forge.runs(&commit)?;
-    let green = !runs.is_empty() && runs.iter().all(|r| r.state.done() && !r.state.red());
-    let checks = Checks {
-        commit,
-        runs,
-        green,
-    };
-    emit(common.json, &checks, checks_text)?;
-    Ok(if checks.green {
-        Answer::Yes
-    } else {
-        Answer::No
-    })
-}
-
 /// The provider `release.toml` names, when the repository has one.
 fn provider_of(repo: &Repository) -> Option<Provider> {
     Config::load(repo.workdir()?).ok().map(|c| c.ci.provider)
@@ -1031,64 +1014,6 @@ fn provider_of(repo: &Repository) -> Option<Provider> {
 
 fn not_a_forge(remote: &str, url: &str) -> String {
     format!("`{remote}` ({url}) is not a repository on GitHub or Forgejo")
-}
-
-fn states(runs: &[Run]) -> String {
-    if runs.is_empty() {
-        return "waiting for the runs to start".to_owned();
-    }
-    runs.iter()
-        .map(|r| format!("{} {}", r.workflow, r.state.word()))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn run_lines(runs: &[Run]) -> Vec<String> {
-    let started = |r: &Run| format!("{} ({})", r.event, r.reference.as_deref().unwrap_or("-"));
-    let workflow = runs.iter().map(|r| r.workflow.len()).max().unwrap_or(0);
-    let by = runs.iter().map(|r| started(r).len()).max().unwrap_or(0);
-    runs.iter()
-        .map(|r| {
-            format!(
-                "  {:<9}  {:<workflow$}  {:<by$}  {}",
-                r.state.word(),
-                r.workflow,
-                started(r),
-                r.url
-            )
-        })
-        .collect()
-}
-
-/// How the CI runs a push started ended, a line each and a word for all.
-fn waited_lines(ci: &Waited) -> Vec<String> {
-    let mut out = run_lines(ci.runs());
-    out.push(match ci {
-        Waited::Green { .. } => "CI is green.".to_owned(),
-        Waited::Red { .. } => "CI failed.".to_owned(),
-        Waited::Missing { .. } => "No CI run started for the push.".to_owned(),
-        Waited::Timeout { .. } => "CI is still running; `furca checks` looks again.".to_owned(),
-    });
-    out
-}
-
-fn checks_text(checks: &Checks) -> String {
-    if checks.runs.is_empty() {
-        return format!("No CI runs on {}", short(&checks.commit));
-    }
-    let mut out = vec![format!("CI on {}", short(&checks.commit))];
-    out.extend(run_lines(&checks.runs));
-    let running = checks.runs.iter().any(|r| !r.state.done());
-    out.push(if checks.green {
-        "Green.".to_owned()
-    } else if checks.runs.iter().any(|r| r.state.red()) {
-        "Red.".to_owned()
-    } else if running {
-        "Still running.".to_owned()
-    } else {
-        "Not green.".to_owned()
-    });
-    out.join("\n")
 }
 
 fn report_text(report: &Report) -> String {

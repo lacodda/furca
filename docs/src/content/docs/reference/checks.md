@@ -1,27 +1,91 @@
 ---
 title: checks
-description: Show the CI runs on a commit and how they ended.
+description: Show the CI runs on a commit, wait for them, read why one failed and start it again.
 ---
 
 ```sh
-furca checks [REVISION] [-C PATH] [--json]
+furca checks [REVISION] [--wait] [--rerun] [-C PATH] [--json]
 ```
 
 Asks the forge the current branch's remote points at for the workflow runs on
 a commit - `HEAD` unless a revision names another: an id, a branch, a tag.
-For each workflow, event and branch or tag it shows the newest run.
+For each workflow, event and branch or tag it shows the newest run, and under
+them why each that did not end well did not:
 
 ```console
 $ furca checks
 CI on 4c3ea3f
-  passed     ci.yml    push (main)  https://github.com/acme/app/actions/runs/101
-  failed     docs.yml  push (main)  https://github.com/acme/app/actions/runs/102
+  failed     ci.yml    push (main)  https://github.com/acme/app/actions/runs/101
+  passed     docs.yml  push (main)  https://github.com/acme/app/actions/runs/102
+
+ci.yml
+  `ubuntu-latest` failed at `Test`
+    test reads_a_folder ... FAILED
+    failures:
+    thread 'reads_a_folder' (36030) panicked at tests/read.rs:29:9:
+    assertion `left == right` failed
+      left: 2
+     right: 3
+    test result: FAILED. 83 passed; 1 failed; 0 ignored
+    error: test failed, to rerun pass `--test read`
+
 Red.
 ```
+
+The job, the step and the lines of its log that say why: of what the failing
+step printed, the ones that look like a reason, forty at most, and its last
+lines when none does. GitHub shows a log only to a token.
 
 A branch that follows no remote is read against `origin`. Which forge, and
 which token it is asked with, is the same as for
 [push](/furca/reference/push/#forges).
+
+## Waiting
+
+`--wait` stays until every run has ended, or one has failed, and says each
+change on standard error in a line. There is no need to ask in a loop:
+
+```console
+$ furca checks --wait
+  ci         ci.yml running, docs.yml running
+  ci         ci.yml running, docs.yml passed
+  ci         ci.yml passed, docs.yml passed
+CI on 4c3ea3f
+  passed     ci.yml    push (main)  https://github.com/acme/app/actions/runs/101
+  passed     docs.yml  push (main)  https://github.com/acme/app/actions/runs/102
+Green.
+```
+
+What says nothing of the commit does not end the wait:
+
+- **The connection breaks**, or the forge is down or has had enough questions
+  for now. The question is asked again, after a pause that grows to five
+  minutes, or when the forge said to come back. Eight silences in a row, about
+  a quarter of an hour, end the wait with exit status `2`; so does a refusal -
+  `401`, `403`, `404` - at once.
+- **There is no machine.** GitHub cancels a job it finds no machine for within
+  a quarter of an hour, and the run then reads as cancelled, or as failed when
+  a job of its own sums up the others. furca calls it `no machine` and waits for
+  it to be started again: ten minutes for the repository to do that by a
+  workflow of its own, and then it asks for it itself, up to the sixth attempt.
+  A job that failed on its own beside it is a failure all the same.
+
+The runs have five minutes to appear and two hours to finish; a run started
+again has its two hours anew.
+
+## Starting again
+
+`--rerun` starts the jobs that failed, or had no machine, again; those that
+passed stay as they are. With `--wait` it then waits for the outcome.
+
+```console
+$ furca checks --rerun --wait
+  ci         ci.yml is started again
+  ci         ci.yml running, docs.yml passed
+```
+
+It takes a token that can write to the repository's Actions. Forgejo has no
+way to ask for this over its API.
 
 ## JSON
 
@@ -30,32 +94,41 @@ $ furca checks --json
 {
   "commit": "4c3ea3f…",
   "runs": [
-    { "id": 101, "workflow": "ci.yml", "name": "CI", "event": "push", "reference": "main", "state": "success", "url": "https://github.com/acme/app/actions/runs/101" }
+    { "id": 101, "attempt": 1, "workflow": "ci.yml", "name": "CI", "event": "push", "reference": "main", "state": "failure", "url": "https://github.com/acme/app/actions/runs/101",
+      "jobs": [ { "id": 7, "name": "ubuntu-latest", "state": "failure", "step": "Test", "url": "https://github.com/acme/app/actions/runs/101/job/7", "log": ["test reads_a_folder ... FAILED", "…"] } ] }
   ],
-  "green": true
+  "green": false
 }
 ```
 
 | Field | Meaning |
 | --- | --- |
+| `runs[].attempt` | Which time it runs: a run started again keeps its id. |
 | `runs[].workflow` | The workflow's file name. |
 | `runs[].reference` | The branch or tag the run was started for. |
-| `runs[].state` | `pending`, `success`, `skipped`, `cancelled` or `failure`. |
-| `green` | At least one run, every run ended, and none failed or was cancelled. |
+| `runs[].state` | `pending`, `success`, `skipped`, `cancelled`, `dropped` - it had no machine - or `failure`. |
+| `runs[].jobs[]` | The jobs that did not end well; empty for a run that did, and on Forgejo. |
+| `runs[].jobs[].step` | The step the job failed at, or `null`. |
+| `runs[].jobs[].log` | The lines of its log that say why, for the first four jobs that failed. |
+| `green` | At least one run, every run ended, and none failed, was cancelled or had no machine. |
 
 ## Exit status
 
-`0` when the commit is green, `1` when it is not - a run failed, is still
-going, or there are none - and `2` when the forge could not be asked.
+`0` when the commit is green, `1` when it is not - a run failed, had no
+machine, is still going, or there are none - and `2` when the forge could not
+be asked. `--rerun` without `--wait` is `0` once the runs are started.
 
 ## Options
 
 | Option | Meaning |
 | --- | --- |
 | `REVISION` | The commit to read. Defaults to `HEAD`. |
+| `--wait` | Wait until every run has ended or one has failed. |
+| `--rerun` | Start the jobs that failed, or had no machine, again. |
 | `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
 | `--json` | Print JSON instead of text. |
 
 ## Related
 
 - [push](/furca/reference/push/) - push, then wait for these runs.
+- [release](/furca/reference/release/) - a release waits for its CI the same way.

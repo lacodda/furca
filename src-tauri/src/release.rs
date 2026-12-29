@@ -213,10 +213,10 @@ fn run(path: &str, resume: bool, tell: &Sender<Heard>) -> Result<Report, String>
         })),
     };
     let forge = |url: &str, provider: Provider| forge_at(url, Some(provider));
-    let mut told = |told: Told| {
+    let told = |told: Told| {
         let _ = tell.send(Heard::Told { told });
     };
-    let mut runner = Runner {
+    let runner = Runner {
         registries: &http,
         web: &http,
         record: Some(&Rigger),
@@ -224,12 +224,12 @@ fn run(path: &str, resume: bool, tell: &Sender<Heard>) -> Result<Report, String>
         machine: &machine,
         now: &SystemTime::now,
         sleep: &std::thread::sleep,
-        tell: &mut told,
+        tell: &told,
     };
     if resume {
-        release.resume(&mut runner)
+        release.resume(&runner)
     } else {
-        release.run(&mut runner)
+        release.run(&runner)
     }
     .map_err(|e| e.to_string())
 }

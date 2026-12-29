@@ -35,6 +35,7 @@ pub mod hosting;
 mod install;
 mod manifest;
 pub mod message;
+mod patience;
 mod plan;
 mod record;
 mod registry;
@@ -53,6 +54,7 @@ pub use config::{
 pub use error::Error;
 pub use install::{INSTALLERS, Local, Machine, Output, TARGET};
 pub use manifest::Field;
+pub use patience::{Passing, Patience, Patient, Unanswered};
 pub use plan::{
     Check, CiStep, Edit, Origin, Plan, Proposal, Publish, Release, Sources, Status, Steps, Would,
 };

@@ -1,6 +1,6 @@
 //! The forge a repository is pushed to, as far as a release needs it: which
-//! workflow runs a commit has and how they ended, whether a release page
-//! went out for a tag, and the files on it.
+//! workflow runs a commit has, how they ended and why one failed, whether a
+//! release page went out for a tag, and the files on it.
 //!
 //! Two forges are read: GitHub (Actions) and Forgejo (Forgejo Actions, the
 //! `actions/runs` API of Forgejo 11 and later). Both are asked over HTTPS
@@ -8,18 +8,34 @@
 //! CLI's own for GitHub, `FORGEJO_TOKEN` for Forgejo - and anonymously
 //! otherwise, which a public repository allows at a lower rate. A token is
 //! sent and never printed.
+//!
+//! A question may get no answer: the network breaks, or the forge is down or
+//! has had enough of them. [`Unanswered`] says whether that passes.
 
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::Provider;
+use crate::patience::Unanswered;
+
+mod job;
+mod wait;
+
+pub use job::{Job, excerpt, failures, lacked_machines};
+pub use wait::{Pace, Waited, Watch, states};
+
+/// The longest a forge is taken at its word about when to ask again: GitHub
+/// counts its questions by the hour.
+const AN_HOUR: Duration = Duration::from_secs(60 * 60);
 
 /// One workflow run on a commit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Run {
     pub id: u64,
+    /// Which time it runs: a run started again keeps its id and counts on.
+    pub attempt: u64,
     /// The workflow's file name, such as `ci.yml`.
     pub workflow: String,
     /// The name the workflow gives itself.
@@ -42,6 +58,9 @@ pub enum State {
     /// Ended without running anything that could fail: skipped, neutral.
     Skipped,
     Cancelled,
+    /// The forge found no machine for it and gave it up: it says nothing of
+    /// the commit, and is waited for ([`Watch`]).
+    Dropped,
     /// Failed, timed out, or could not start.
     Failure,
 }
@@ -51,7 +70,12 @@ impl State {
         self != State::Pending
     }
 
-    /// Ended in a way that does not prove the commit good.
+    /// Ended without a word against the commit.
+    pub fn green(self) -> bool {
+        matches!(self, State::Success | State::Skipped)
+    }
+
+    /// Ended with one, or by somebody's hand.
     pub fn red(self) -> bool {
         matches!(self, State::Failure | State::Cancelled)
     }
@@ -62,6 +86,7 @@ impl State {
             State::Success => "passed",
             State::Skipped => "skipped",
             State::Cancelled => "cancelled",
+            State::Dropped => "no machine",
             State::Failure => "failed",
         }
     }
@@ -84,23 +109,33 @@ pub fn forge_at(url: &str, provider: Option<Provider>) -> Option<Box<dyn Forge>>
     Some(Box::new(Http::new(place)))
 }
 
-/// What the run and `furca push --wait-ci` ask of a forge.
+/// What the run, `furca checks` and `furca push --wait-ci` ask of a forge.
 pub trait Forge {
     /// Every workflow run on the commit `sha`, the newest run of each
     /// workflow, event and reference only.
-    fn runs(&self, sha: &str) -> Result<Vec<Run>, String>;
+    fn runs(&self, sha: &str) -> Result<Vec<Run>, Unanswered>;
+
+    /// The jobs of `run` that did not end well, without their logs. A forge
+    /// that tells nothing of its jobs names none.
+    fn bad_jobs(&self, run: &Run) -> Result<Vec<Job>, Unanswered>;
+
+    /// The whole log of `job`.
+    fn log(&self, job: &Job) -> Result<String, Unanswered>;
+
+    /// Starts the jobs of `run` that did not end well again.
+    fn rerun(&self, run: &Run) -> Result<(), Unanswered>;
 
     /// The release page of `tag`; `None` when there is none.
-    fn page(&self, tag: &str) -> Result<Option<Page>, String>;
+    fn page(&self, tag: &str) -> Result<Option<Page>, Unanswered>;
 
     /// The bytes of the file `asset` on the release page of `tag`.
-    fn download(&self, tag: &str, asset: &str) -> Result<Vec<u8>, String>;
+    fn download(&self, tag: &str, asset: &str) -> Result<Vec<u8>, Unanswered>;
 
     /// The notes on the release page of `tag`; `None` when there is no page.
-    fn notes(&self, tag: &str) -> Result<Option<String>, String>;
+    fn notes(&self, tag: &str) -> Result<Option<String>, Unanswered>;
 
     /// Writes the notes on the release page of `tag`.
-    fn set_notes(&self, tag: &str, notes: &str) -> Result<(), String>;
+    fn set_notes(&self, tag: &str, notes: &str) -> Result<(), Unanswered>;
 
     /// Where a person sees the repository's runs.
     fn actions_url(&self) -> String;
@@ -247,35 +282,89 @@ impl Http {
         request
     }
 
-    fn get(&self, path: &str) -> Result<Option<serde_json::Value>, String> {
+    /// The JSON at `path`; `None` when there is nothing there.
+    fn get(&self, path: &str) -> Result<Option<serde_json::Value>, Unanswered> {
         let url = format!("{}{path}", self.place.api());
-        let request = self.request(&url, "application/json");
         let label = self.place.provider.label();
-        let mut response = request
+        let mut response = self
+            .request(&url, "application/json")
             .call()
-            .map_err(|e| format!("{label} did not answer: {e}"))?;
+            .map_err(|e| Unanswered::from_client(&format!("{label} did not answer"), &e))?;
         match response.status().as_u16() {
-            200 => response
-                .body_mut()
-                .read_json()
-                .map(Some)
-                .map_err(|e| format!("{label} sent what is not JSON: {e}")),
+            200 => response.body_mut().read_json().map(Some).map_err(|e| {
+                // A connection that breaks half way through leaves half a body.
+                Unanswered::passing(format!("{label} sent what is not JSON: {e}"))
+            }),
             404 => Ok(None),
-            403 | 429 if self.token.is_none() => Err(format!(
-                "{label} refused an anonymous question ({}); give it a token",
-                response.status().as_u16()
-            )),
-            status => Err(format!("{label} answered {status} for {path}")),
+            _ => Err(self.refused(&response, path)),
         }
+    }
+
+    /// What an answer other than the one asked for says: that the forge is
+    /// down or has had enough questions, which passes, or that it will not.
+    fn refused<B>(&self, response: &ureq::http::Response<B>, what: &str) -> Unanswered {
+        let label = self.place.provider.label();
+        let status = response.status().as_u16();
+        let number = |name: &str| {
+            response
+                .headers()
+                .get(name)?
+                .to_str()
+                .ok()?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        };
+        let spent = number("x-ratelimit-remaining") == Some(0);
+        let after = number("retry-after").map(Duration::from_secs);
+        let mut told = Unanswered::refusal(match status {
+            403 | 429 if self.token.is_none() => {
+                format!("{label} refused an anonymous question ({status}); give it a token")
+            }
+            403 | 429 if spent || after.is_some() => {
+                format!("{label} takes no more questions for now ({status})")
+            }
+            _ => format!("{label} answered {status} for {what}"),
+        });
+        told.passing = matches!(status, 408 | 429 | 500..=599)
+            || (status == 403 && (spent || after.is_some()));
+        if told.passing {
+            told.again_in = after
+                .or_else(|| {
+                    let reset = UNIX_EPOCH + Duration::from_secs(number("x-ratelimit-reset")?);
+                    // A second past it: both clocks count whole ones.
+                    let left = reset.duration_since(SystemTime::now()).unwrap_or_default();
+                    spent.then_some(left + Duration::from_secs(1))
+                })
+                .map(|again| again.min(AN_HOUR));
+        }
+        told
     }
 
     fn repo_path(&self) -> String {
         format!("/repos/{}/{}", self.place.owner, self.place.repo)
     }
+
+    /// The release page of `tag` as the forge describes it.
+    fn page_of(&self, tag: &str) -> Result<Option<serde_json::Value>, Unanswered> {
+        self.get(&format!("{}/releases/tags/{tag}", self.repo_path()))
+    }
+
+    /// Whether GitHub gave the job `id` up for want of a machine: it says so
+    /// in a note on the job and nowhere else.
+    fn had_no_machine(&self, id: u64) -> Result<bool, Unanswered> {
+        let notes = self.get(&format!("{}/check-runs/{id}/annotations", self.repo_path()))?;
+        Ok(notes
+            .as_ref()
+            .and_then(|n| n.as_array())
+            .into_iter()
+            .flatten()
+            .any(|note| text(note, "message").contains(job::NO_MACHINE)))
+    }
 }
 
 impl Forge for Http {
-    fn runs(&self, sha: &str) -> Result<Vec<Run>, String> {
+    fn runs(&self, sha: &str) -> Result<Vec<Run>, Unanswered> {
         let path = match self.place.provider {
             Provider::Github => format!(
                 "{}/actions/runs?head_sha={sha}&per_page=100",
@@ -286,12 +375,12 @@ impl Forge for Http {
             }
         };
         let body = self.get(&path)?.ok_or_else(|| {
-            format!(
+            Unanswered::refusal(format!(
                 "{} does not show the runs of {}/{}: is it there, and can the token read it?",
                 self.place.provider.label(),
                 self.place.owner,
                 self.place.repo
-            )
+            ))
         })?;
         let runs = match self.place.provider {
             Provider::Github => github_runs(&body),
@@ -300,11 +389,100 @@ impl Forge for Http {
         Ok(newest(runs))
     }
 
-    fn page(&self, tag: &str) -> Result<Option<Page>, String> {
-        let Some(body) = self.get(&format!("{}/releases/tags/{tag}", self.repo_path()))? else {
-            return Ok(None);
-        };
-        Ok(Some(Page {
+    fn bad_jobs(&self, run: &Run) -> Result<Vec<Job>, Unanswered> {
+        if self.place.provider != Provider::Github {
+            return Ok(Vec::new());
+        }
+        let mut bad = Vec::new();
+        // A matrix can pass a hundred jobs, and a page holds no more.
+        for page in 1.. {
+            let path = format!(
+                "{}/actions/runs/{}/attempts/{}/jobs?per_page=100&page={page}",
+                self.repo_path(),
+                run.id,
+                run.attempt
+            );
+            let Some(body) = self.get(&path)? else {
+                break;
+            };
+            let jobs = body.get("jobs").and_then(|j| j.as_array());
+            let jobs = jobs.map(Vec::as_slice).unwrap_or_default();
+            bad.extend(jobs.iter().filter_map(github_job));
+            let total = body.get("total_count").and_then(|t| t.as_u64());
+            if jobs.is_empty() || page * 100 >= total.unwrap_or_default() {
+                break;
+            }
+        }
+        let mut out = Vec::new();
+        for (mut job, had_machine) in bad {
+            if job.state == State::Cancelled && !had_machine && self.had_no_machine(job.id)? {
+                job.state = State::Dropped;
+            }
+            out.push(job);
+        }
+        Ok(out)
+    }
+
+    fn log(&self, job: &Job) -> Result<String, Unanswered> {
+        let label = self.place.provider.label();
+        if self.place.provider != Provider::Github {
+            return Err(Unanswered::refusal(format!("{label} hands out no logs")));
+        }
+        if self.token.is_none() {
+            return Err(Unanswered::refusal(format!(
+                "{label} shows a log to nobody without a token"
+            )));
+        }
+        let path = format!("{}/actions/jobs/{}/logs", self.repo_path(), job.id);
+        let url = format!("{}{path}", self.place.api());
+        let mut response = self
+            .request(&url, "application/vnd.github+json")
+            .call()
+            .map_err(|e| Unanswered::from_client(&format!("{label} did not send the log"), &e))?;
+        if response.status().as_u16() != 200 {
+            return Err(self.refused(&response, &path));
+        }
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(1 << 26)
+            .read_to_vec()
+            .map_err(|e| Unanswered::from_client(&format!("{label} broke off the log"), &e))?;
+        // What a program printed need not be text.
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn rerun(&self, run: &Run) -> Result<(), Unanswered> {
+        let label = self.place.provider.label();
+        if self.place.provider != Provider::Github {
+            return Err(Unanswered::refusal(format!(
+                "{label} starts no run again over its API: do it at {}",
+                run.url
+            )));
+        }
+        if self.token.is_none() {
+            return Err(Unanswered::refusal(format!(
+                "{label} starts nothing without a token"
+            )));
+        }
+        let url = format!(
+            "{}{}/actions/runs/{}/rerun-failed-jobs",
+            self.place.api(),
+            self.repo_path(),
+            run.id
+        );
+        let response = self
+            .headed(self.agent.post(&url), "application/json")
+            .send_empty()
+            .map_err(|e| Unanswered::from_client(&format!("{label} did not answer"), &e))?;
+        match response.status().as_u16() {
+            200..=299 => Ok(()),
+            _ => Err(self.refused(&response, &format!("starting {} again", run.workflow))),
+        }
+    }
+
+    fn page(&self, tag: &str) -> Result<Option<Page>, Unanswered> {
+        Ok(self.page_of(tag)?.map(|body| Page {
             draft: body.get("draft").and_then(|d| d.as_bool()).unwrap_or(false),
             assets: body
                 .get("assets")
@@ -317,17 +495,19 @@ impl Forge for Http {
         }))
     }
 
-    fn download(&self, tag: &str, asset: &str) -> Result<Vec<u8>, String> {
+    fn download(&self, tag: &str, asset: &str) -> Result<Vec<u8>, Unanswered> {
         let body = self
-            .get(&format!("{}/releases/tags/{tag}", self.repo_path()))?
-            .ok_or_else(|| format!("{tag} has no release page"))?;
+            .page_of(tag)?
+            .ok_or_else(|| Unanswered::refusal(format!("{tag} has no release page")))?;
         let found = body
             .get("assets")
             .and_then(|a| a.as_array())
             .into_iter()
             .flatten()
             .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(asset))
-            .ok_or_else(|| format!("the release page of {tag} has no {asset}"))?;
+            .ok_or_else(|| {
+                Unanswered::refusal(format!("the release page of {tag} has no {asset}"))
+            })?;
         // GitHub serves an asset's bytes from its API address with this
         // Accept header, a private repository's included, and redirects to
         // its storage - where the token is not sent along. Forgejo serves
@@ -343,51 +523,53 @@ impl Forge for Http {
             .timeout_global(Some(Duration::from_secs(10 * 60)))
             .build()
             .call()
-            .map_err(|e| format!("{label} did not send {asset}: {e}"))?;
-        let status = response.status().as_u16();
-        if status != 200 {
-            return Err(format!("{label} answered {status} for {asset}"));
+            .map_err(|e| Unanswered::from_client(&format!("{label} did not send {asset}"), &e))?;
+        if response.status().as_u16() != 200 {
+            return Err(self.refused(&response, asset));
         }
         response
             .body_mut()
             .with_config()
             .limit(1 << 30)
             .read_to_vec()
-            .map_err(|e| format!("{label} broke off sending {asset}: {e}"))
+            .map_err(|e| Unanswered::from_client(&format!("{label} broke off sending {asset}"), &e))
     }
 
     fn pace(&self) -> Pace {
         Pace::for_forge(self.has_token())
     }
 
-    fn notes(&self, tag: &str) -> Result<Option<String>, String> {
-        Ok(self
-            .get(&format!("{}/releases/tags/{tag}", self.repo_path()))?
-            .map(|body| text(&body, "body")))
+    fn notes(&self, tag: &str) -> Result<Option<String>, Unanswered> {
+        Ok(self.page_of(tag)?.map(|body| text(&body, "body")))
     }
 
-    fn set_notes(&self, tag: &str, notes: &str) -> Result<(), String> {
+    fn set_notes(&self, tag: &str, notes: &str) -> Result<(), Unanswered> {
         let label = self.place.provider.label();
         if self.token.is_none() {
-            return Err(format!("{label} takes no anonymous write; give it a token"));
+            return Err(Unanswered::refusal(format!(
+                "{label} takes no anonymous write; give it a token"
+            )));
         }
         let page = self
-            .get(&format!("{}/releases/tags/{tag}", self.repo_path()))?
-            .ok_or_else(|| format!("{tag} has no release page"))?;
+            .page_of(tag)?
+            .ok_or_else(|| Unanswered::refusal(format!("{tag} has no release page")))?;
         let id = page
             .get("id")
             .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| format!("{label} names no id for the release page of {tag}"))?;
+            .ok_or_else(|| {
+                Unanswered::refusal(format!("{label} names no id for the release page of {tag}"))
+            })?;
         let url = format!("{}{}/releases/{id}", self.place.api(), self.repo_path());
         let answer = self
             .headed(self.agent.patch(&url), "application/json")
             .send_json(serde_json::json!({ "body": notes }))
-            .map_err(|e| format!("{label} did not answer: {e}"))?;
+            .map_err(|e| Unanswered::from_client(&format!("{label} did not answer"), &e))?;
         match answer.status().as_u16() {
             200 => Ok(()),
-            code => Err(format!(
+            code @ (401 | 403 | 404) => Err(Unanswered::refusal(format!(
                 "{label} refused to write the notes of {tag} ({code}): can the token write releases?"
-            )),
+            ))),
+            _ => Err(self.refused(&answer, &format!("the notes of {tag}"))),
         }
     }
 
@@ -405,6 +587,36 @@ fn text(value: &serde_json::Value, key: &str) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or_default()
         .to_owned()
+}
+
+/// A job of GitHub's `jobs`, if it ended badly, and whether a machine ever
+/// took it up.
+fn github_job(job: &serde_json::Value) -> Option<(Job, bool)> {
+    let state = match job.get("conclusion").and_then(|c| c.as_str())? {
+        "success" | "skipped" | "neutral" => return None,
+        "cancelled" => State::Cancelled,
+        _ => State::Failure,
+    };
+    let step = job
+        .get("steps")
+        .and_then(|s| s.as_array())
+        .into_iter()
+        .flatten()
+        .find(|step| text(step, "conclusion") == "failure")
+        .map(|step| text(step, "name"));
+    Some((
+        Job {
+            id: job.get("id").and_then(|i| i.as_u64()).unwrap_or_default(),
+            name: text(job, "name"),
+            state,
+            step,
+            url: text(job, "html_url"),
+            log: Vec::new(),
+            queued: text(job, "created_at"),
+            ended: text(job, "completed_at"),
+        },
+        !text(job, "runner_name").is_empty(),
+    ))
 }
 
 /// `workflow_runs` of GitHub's `actions/runs`. A re-run keeps its id and
@@ -434,6 +646,7 @@ fn github_runs(body: &serde_json::Value) -> Vec<(String, Run)> {
             text(run, "created_at"),
             Run {
                 id: run.get("id").and_then(|i| i.as_u64()).unwrap_or_default(),
+                attempt: run.get("run_attempt").and_then(|a| a.as_u64()).unwrap_or(1),
                 workflow,
                 name: text(run, "name"),
                 event: text(run, "event"),
@@ -479,6 +692,8 @@ fn forgejo_runs(body: &serde_json::Value, sha: &str) -> Vec<(String, Run)> {
             text(run, "created"),
             Run {
                 id: run.get("id").and_then(|i| i.as_u64()).unwrap_or_default(),
+                // A run started again is a new one here.
+                attempt: 1,
                 name: workflow
                     .trim_end_matches(".yml")
                     .trim_end_matches(".yaml")
@@ -538,118 +753,9 @@ fn token(provider: Provider, web: &str) -> Option<String> {
     }
 }
 
-/// How long and how often a wait asks.
-#[derive(Debug, Clone, Copy)]
-pub struct Pace {
-    /// Between two questions.
-    pub every: Duration,
-    /// How long the runs may take to appear after a push.
-    pub appear: Duration,
-    /// How long they may take to finish.
-    pub limit: Duration,
-}
-
-impl Pace {
-    /// The pace for a forge: every 15 seconds with a token, every minute
-    /// without one (GitHub's anonymous limit is sixty an hour); five minutes
-    /// for the runs to appear, two hours for them to finish.
-    pub fn for_forge(has_token: bool) -> Pace {
-        Pace {
-            every: Duration::from_secs(if has_token { 15 } else { 60 }),
-            appear: Duration::from_secs(5 * 60),
-            limit: Duration::from_secs(2 * 60 * 60),
-        }
-    }
-}
-
-/// How a wait ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase", tag = "outcome")]
-pub enum Waited {
-    /// Every expected workflow ran, and none failed.
-    Green { runs: Vec<Run> },
-    /// A run failed or was cancelled; the others may still be running.
-    Red { runs: Vec<Run> },
-    /// An expected workflow never appeared on the commit.
-    Missing {
-        runs: Vec<Run>,
-        missing: Vec<String>,
-    },
-    /// The time ran out with runs still going.
-    Timeout { runs: Vec<Run> },
-}
-
-impl Waited {
-    pub fn runs(&self) -> &[Run] {
-        match self {
-            Waited::Green { runs }
-            | Waited::Red { runs }
-            | Waited::Missing { runs, .. }
-            | Waited::Timeout { runs } => runs,
-        }
-    }
-}
-
-/// Waits for the runs on `sha` that `keep` selects: until every one has
-/// finished or one has failed. `expect` names the workflows (file names)
-/// that must be among them; with none named, at least one run must appear.
-///
-/// `sleep` is called between questions, and `seen` each time the runs'
-/// states change, for a progress line.
-pub fn wait(
-    forge: &dyn Forge,
-    sha: &str,
-    keep: &dyn Fn(&Run) -> bool,
-    expect: &[&str],
-    pace: Pace,
-    sleep: &dyn Fn(Duration),
-    seen: &mut dyn FnMut(&[Run]),
-) -> Result<Waited, String> {
-    let mut waited = Duration::ZERO;
-    let mut last: Option<Vec<(String, State)>> = None;
-    loop {
-        let runs: Vec<Run> = forge.runs(sha)?.into_iter().filter(|r| keep(r)).collect();
-        let states: Vec<(String, State)> =
-            runs.iter().map(|r| (r.workflow.clone(), r.state)).collect();
-        if last.as_ref() != Some(&states) {
-            seen(&runs);
-            last = Some(states);
-        }
-
-        let missing: Vec<String> = if expect.is_empty() {
-            if runs.is_empty() {
-                vec!["any workflow".to_owned()]
-            } else {
-                Vec::new()
-            }
-        } else {
-            expect
-                .iter()
-                .filter(|w| !runs.iter().any(|r| r.workflow == **w))
-                .map(|w| (*w).to_owned())
-                .collect()
-        };
-        if runs.iter().any(|r| r.state.red()) {
-            return Ok(Waited::Red { runs });
-        }
-        if missing.is_empty() && runs.iter().all(|r| r.state.done()) {
-            return Ok(Waited::Green { runs });
-        }
-        if !missing.is_empty() && waited >= pace.appear {
-            return Ok(Waited::Missing { runs, missing });
-        }
-        if waited >= pace.limit {
-            return Ok(Waited::Timeout { runs });
-        }
-        sleep(pace.every);
-        waited += pace.every;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
 
     #[test]
     fn a_remote_address_names_its_forge() {
@@ -751,121 +857,92 @@ mod tests {
         assert_eq!(runs[0].name, "ci");
     }
 
-    /// A forge that answers from a script, one answer per question.
-    struct Scripted(RefCell<Vec<Vec<Run>>>);
-
-    impl Forge for Scripted {
-        fn runs(&self, _sha: &str) -> Result<Vec<Run>, String> {
-            let mut answers = self.0.borrow_mut();
-            Ok(if answers.len() > 1 {
-                answers.remove(0)
-            } else {
-                answers[0].clone()
-            })
-        }
-        fn page(&self, _tag: &str) -> Result<Option<Page>, String> {
-            Ok(None)
-        }
-        fn download(&self, _tag: &str, asset: &str) -> Result<Vec<u8>, String> {
-            Err(format!("no {asset} here"))
-        }
-        fn notes(&self, _tag: &str) -> Result<Option<String>, String> {
-            Ok(None)
-        }
-        fn set_notes(&self, _tag: &str, _notes: &str) -> Result<(), String> {
-            Ok(())
-        }
-        fn actions_url(&self) -> String {
-            String::new()
-        }
-        fn pace(&self) -> Pace {
-            PACE
-        }
-    }
-
-    fn run(workflow: &str, state: State) -> Run {
-        Run {
-            id: 1,
-            workflow: workflow.to_owned(),
-            name: workflow.to_owned(),
-            event: "push".to_owned(),
-            reference: Some("main".to_owned()),
-            state,
-            url: String::new(),
-        }
-    }
-
-    const PACE: Pace = Pace {
-        every: Duration::from_secs(10),
-        appear: Duration::from_secs(30),
-        limit: Duration::from_secs(100),
-    };
-
-    fn waited(answers: Vec<Vec<Run>>, expect: &[&str]) -> (Waited, usize) {
-        let forge = Scripted(RefCell::new(answers));
-        let sleeps = RefCell::new(0);
-        let outcome = wait(
-            &forge,
-            "abc",
-            &|_| true,
-            expect,
-            PACE,
-            &|_| *sleeps.borrow_mut() += 1,
-            &mut |_| {},
-        )
-        .expect("waits");
-        (outcome, sleeps.into_inner())
-    }
-
     #[test]
-    fn a_wait_ends_green_when_every_expected_run_has_passed() {
-        let (outcome, sleeps) = waited(
-            vec![
-                vec![],
-                vec![run("ci.yml", State::Pending)],
-                vec![
-                    run("ci.yml", State::Success),
-                    run("lint.yml", State::Skipped),
-                ],
-            ],
-            &["ci.yml"],
-        );
-        assert!(matches!(outcome, Waited::Green { .. }), "{outcome:?}");
-        assert_eq!(sleeps, 2);
-    }
-
-    #[test]
-    fn a_wait_stops_at_the_first_failure() {
-        let (outcome, _) = waited(
-            vec![vec![
-                run("ci.yml", State::Pending),
-                run("docs.yml", State::Failure),
-            ]],
-            &["ci.yml"],
-        );
-        assert!(matches!(outcome, Waited::Red { .. }), "{outcome:?}");
-    }
-
-    #[test]
-    fn a_workflow_that_never_appears_is_missing_and_a_slow_one_times_out() {
-        let (outcome, sleeps) = waited(vec![vec![run("docs.yml", State::Success)]], &["ci.yml"]);
+    fn a_github_job_is_read_for_how_it_ended_and_at_which_step() {
+        let failed = serde_json::json!({
+            "id": 11, "name": "ubuntu-latest", "status": "completed", "conclusion": "failure",
+            "runner_name": "GitHub Actions 1", "html_url": "j11",
+            "created_at": "2026-10-11T10:00:00Z", "completed_at": "2026-10-11T10:05:00Z",
+            "steps": [
+                { "name": "Set up job", "number": 1, "conclusion": "success" },
+                { "name": "Test", "number": 2, "conclusion": "failure" },
+                { "name": "Pack", "number": 3, "conclusion": "skipped" }
+            ]
+        });
+        let (job, had_machine) = github_job(&failed).expect("it ended badly");
         assert_eq!(
-            outcome,
-            Waited::Missing {
-                runs: vec![run("docs.yml", State::Success)],
-                missing: vec!["ci.yml".to_owned()]
-            }
+            (job.id, job.state, job.step.as_deref(), had_machine),
+            (11, State::Failure, Some("Test"), true)
         );
-        assert_eq!(sleeps, 3, "appear is 30 seconds at 10 a question");
+        assert_eq!(job.ended, "2026-10-11T10:05:00Z");
 
-        let (outcome, sleeps) = waited(vec![vec![run("ci.yml", State::Pending)]], &["ci.yml"]);
-        assert!(matches!(outcome, Waited::Timeout { .. }), "{outcome:?}");
-        assert_eq!(sleeps, 10);
+        let given_up = serde_json::json!({
+            "id": 12, "name": "macos-latest", "conclusion": "cancelled", "runner_name": "", "steps": []
+        });
+        let (job, had_machine) = github_job(&given_up).expect("it ended badly");
+        assert_eq!(
+            (job.state, job.step, had_machine),
+            (State::Cancelled, None, false)
+        );
 
-        let (outcome, _) = waited(vec![vec![]], &[]);
+        for fine in ["success", "skipped"] {
+            assert!(github_job(&serde_json::json!({ "id": 13, "conclusion": fine })).is_none());
+        }
         assert!(
-            matches!(outcome, Waited::Missing { .. }),
-            "no run at all: {outcome:?}"
+            github_job(&serde_json::json!({ "id": 14, "conclusion": null })).is_none(),
+            "still running"
+        );
+    }
+
+    fn answered(token: Option<&str>, status: u16, headers: &[(&str, &str)]) -> Unanswered {
+        let place = Place::from_url("https://forge.example/acme/app", Some(Provider::Github));
+        let mut http = Http::new(place.expect("reads"));
+        http.token = token.map(str::to_owned);
+        let mut response = ureq::http::Response::builder().status(status);
+        for (name, value) in headers {
+            response = response.header(*name, *value);
+        }
+        http.refused(&response.body(()).expect("a response"), "/runs")
+    }
+
+    #[test]
+    fn a_forge_that_is_down_or_busy_is_told_from_one_that_refuses() {
+        assert!(answered(Some("t"), 502, &[]).passing);
+        assert!(answered(Some("t"), 429, &[]).passing);
+        assert!(!answered(Some("t"), 401, &[]).passing);
+        let refused = answered(Some("t"), 403, &[("x-ratelimit-remaining", "41")]);
+        assert_eq!(
+            refused,
+            Unanswered::refusal("GitHub answered 403 for /runs")
+        );
+
+        let busy = answered(Some("t"), 403, &[("retry-after", "90")]);
+        assert!(busy.passing);
+        assert_eq!(busy.again_in, Some(Duration::from_secs(90)));
+
+        // The hour's questions are spent: the forge says when it begins anew.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("after 1970")
+            .as_secs();
+        let reset = |at: u64| {
+            answered(
+                None,
+                403,
+                &[
+                    ("x-ratelimit-remaining", "0"),
+                    ("x-ratelimit-reset", &at.to_string()),
+                ],
+            )
+        };
+        let spent = reset(now + 600);
+        assert!(spent.passing && spent.why.ends_with("give it a token"));
+        let again = spent.again_in.expect("it said when").as_secs();
+        assert!((590..=601).contains(&again), "{again}");
+        assert_eq!(
+            reset(now + 90_000).again_in,
+            Some(AN_HOUR),
+            "no clock is trusted for a day"
         );
     }
 }

@@ -7,13 +7,14 @@ use std::time::Duration;
 use semver::Version;
 
 use crate::config::Registry;
+use crate::patience::Unanswered;
 
 /// Asks a registry which versions of a package it has ever held.
 pub trait Registries {
     /// Every version `registry` holds or has held for `name`; `Ok(None)` when
     /// it has never heard of the package. `Err` says why it could not be
     /// asked.
-    fn versions(&self, registry: Registry, name: &str) -> Result<Option<Vec<Version>>, String>;
+    fn versions(&self, registry: Registry, name: &str) -> Result<Option<Vec<Version>>, Unanswered>;
 }
 
 /// The public registries over HTTPS, and the web a release's links point
@@ -42,7 +43,7 @@ impl Default for Http {
 }
 
 impl Registries for Http {
-    fn versions(&self, registry: Registry, name: &str) -> Result<Option<Vec<Version>>, String> {
+    fn versions(&self, registry: Registry, name: &str) -> Result<Option<Vec<Version>>, Unanswered> {
         let url = match registry {
             Registry::Crates => format!("https://crates.io/api/v1/crates/{name}"),
             Registry::Npm => format!("https://registry.npmjs.org/{name}"),
@@ -52,21 +53,24 @@ impl Registries for Http {
             .get(&url)
             .header("Accept", "application/json")
             .call()
-            .map_err(|e| format!("{} did not answer: {e}", registry.label()))?;
+            .map_err(|e| {
+                Unanswered::from_client(&format!("{} did not answer", registry.label()), &e)
+            })?;
         let status = response.status().as_u16();
         if status == 404 {
             return Ok(None);
         }
         if status != 200 {
-            return Err(format!(
-                "{} answered {status} for `{name}`",
-                registry.label()
-            ));
+            let why = format!("{} answered {status} for `{name}`", registry.label());
+            return Err(if matches!(status, 408 | 429 | 500..=599) {
+                Unanswered::passing(why)
+            } else {
+                Unanswered::refusal(why)
+            });
         }
-        let body: serde_json::Value = response
-            .body_mut()
-            .read_json()
-            .map_err(|e| format!("{} sent what is not JSON: {e}", registry.label()))?;
+        let body: serde_json::Value = response.body_mut().read_json().map_err(|e| {
+            Unanswered::passing(format!("{} sent what is not JSON: {e}", registry.label()))
+        })?;
         Ok(Some(match registry {
             Registry::Crates => crates_versions(&body),
             Registry::Npm => npm_versions(&body),
@@ -75,12 +79,12 @@ impl Registries for Http {
 }
 
 impl crate::verify::Web for Http {
-    fn status(&self, url: &str) -> Result<u16, String> {
+    fn status(&self, url: &str) -> Result<u16, Unanswered> {
         let response = self
             .agent
             .get(url)
             .call()
-            .map_err(|e| format!("did not answer: {e}"))?;
+            .map_err(|e| Unanswered::from_client("did not answer", &e))?;
         Ok(response.status().as_u16())
     }
 }

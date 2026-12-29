@@ -17,6 +17,7 @@
 //! changelog gets one new section and keeps the rest; the number is the
 //! one the plan proved free.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -29,8 +30,9 @@ use crate::bump::{self, Touched};
 use crate::changelog;
 use crate::config::Provider;
 use crate::error::Error;
-use crate::hosting::{self, Forge, Page, Run, State, Waited};
+use crate::hosting::{Forge, Page, Run, State, Waited, Watch, failures};
 use crate::install::{self, InstallTo, Machine, Order};
+use crate::patience::{Patience, Patient};
 use crate::plan::{Bumps, Release, Sources, Status};
 use crate::record::{Record, Shipped};
 use crate::registry::Registries;
@@ -100,6 +102,9 @@ fn tick_first_live_box(notes: &str) -> Option<String> {
 /// workflow passed: crates.io's index lags its API by a minute or two.
 const REGISTRY_LAG: Duration = Duration::from_secs(10 * 60);
 
+/// How soon git goes to a remote again after it lost the way there.
+const GIT_AGAIN: Duration = Duration::from_secs(15);
+
 /// The forge behind a remote's address, as `release.toml` names its
 /// provider; `None` when the address is not one furca can read.
 pub type ForgeFor<'a> = dyn Fn(&str, Provider) -> Option<Box<dyn Forge + 'a>> + 'a;
@@ -117,16 +122,32 @@ pub struct Runner<'a> {
     pub now: &'a dyn Fn() -> SystemTime,
     pub sleep: &'a dyn Fn(Duration),
     /// Told of each thing the run does as it does it.
-    pub tell: &'a mut dyn FnMut(Told),
+    pub tell: &'a dyn Fn(Told),
 }
 
 impl Runner<'_> {
-    fn say(&mut self, step: &'static str, line: &str) {
+    fn say(&self, step: &'static str, line: &str) {
         (self.tell)(Told::said(step, line));
     }
 
+    /// Has git go to a remote, and go again when it lost the way there: a
+    /// release that waited an hour for its CI does not end on a push that met
+    /// a broken connection.
+    fn over_the_network<T>(
+        &self,
+        step: &'static str,
+        ask: impl FnMut() -> Result<T, furca_core::Error>,
+    ) -> Result<T, Error> {
+        Ok(Patience {
+            every: GIT_AGAIN,
+            sleep: self.sleep,
+            tell: &|line| self.say(step, line),
+        }
+        .ask(ask)?)
+    }
+
     /// Tells how the step `name` ended, if it has.
-    fn tell_ended(&mut self, report: &Report, name: &str) {
+    fn tell_ended(&self, report: &Report, name: &str) {
         if let Some(step) = report.steps.iter().find(|s| s.name == name)
             && step.status != StepStatus::Ahead
         {
@@ -136,10 +157,10 @@ impl Runner<'_> {
 
     /// Does the step `name`, telling that it began and how it ended.
     fn stepping(
-        &mut self,
+        &self,
         report: &mut Report,
         name: &'static str,
-        step: impl FnOnce(&mut Self, &mut Report) -> Flow,
+        step: impl FnOnce(&Self, &mut Report) -> Flow,
     ) -> Flow {
         (self.tell)(Told::Began { step: name });
         let flow = step(self, report);
@@ -330,14 +351,14 @@ impl Release {
     /// commit, push, CI, tag, publish, record. Stops at the first step that
     /// is not green; a stop before the commit takes its edits back, a stop
     /// after it is carried on by [`Release::resume`].
-    pub fn run(&self, runner: &mut Runner) -> Result<Report, Error> {
+    pub fn run(&self, runner: &Runner) -> Result<Report, Error> {
         self.go(runner, Mode::Run)
     }
 
     /// Carries on a run that stopped after its commit, from the step it
     /// stopped at. A run that stopped before its commit has nothing to carry
     /// on: its edits are taken back and it starts over.
-    pub fn resume(&self, runner: &mut Runner) -> Result<Report, Error> {
+    pub fn resume(&self, runner: &Runner) -> Result<Report, Error> {
         self.go(runner, Mode::Resume)
     }
 
@@ -393,14 +414,14 @@ impl Release {
         self.repo.git_dir().join(CHECKPOINT)
     }
 
-    fn go(&self, runner: &mut Runner, mode: Mode) -> Result<Report, Error> {
+    fn go(&self, runner: &Runner, mode: Mode) -> Result<Report, Error> {
         let mut report = Report::new(&self.config.project.name);
         let result = self.steps(runner, mode, &mut report);
         report.git = self.repo.git_log();
         result.map(|()| report)
     }
 
-    fn steps(&self, runner: &mut Runner, mode: Mode, report: &mut Report) -> Result<(), Error> {
+    fn steps(&self, runner: &Runner, mode: Mode, report: &mut Report) -> Result<(), Error> {
         (runner.tell)(Told::Began { step: "plan" });
         // Before the checkpoint is read: a second run would take the edits of
         // the first for ones an interrupted run left behind, and put them back.
@@ -489,7 +510,7 @@ impl Release {
     }
 
     /// The steps up to the release commit. `None` when the run stopped.
-    fn local(&self, runner: &mut Runner, report: &mut Report) -> Result<Option<Checkpoint>, Error> {
+    fn local(&self, runner: &Runner, report: &mut Report) -> Result<Option<Checkpoint>, Error> {
         let path = self.checkpoint_path();
         let Some(upstream) = self.repo.upstream()? else {
             report.mark(
@@ -663,7 +684,7 @@ impl Release {
 
     fn bump(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
         bumps: &Bumps,
@@ -762,7 +783,7 @@ impl Release {
     /// the run stopped.
     fn after_bump(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
     ) -> Result<Option<Vec<String>>, Error> {
@@ -875,7 +896,7 @@ impl Release {
 
     fn changelog(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
         now: SystemTime,
@@ -943,7 +964,7 @@ impl Release {
         Ok(true)
     }
 
-    fn gate(&self, runner: &mut Runner, report: &mut Report, state: &mut Checkpoint) -> Flow {
+    fn gate(&self, runner: &Runner, report: &mut Report, state: &mut Checkpoint) -> Flow {
         let commands = self.config.gate.commands.clone();
         for command in commands.iter().filter(|c| !c.trim().is_empty()) {
             runner.say("gate", command);
@@ -1009,7 +1030,7 @@ impl Release {
 
     fn commit(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
         head: &str,
@@ -1089,7 +1110,7 @@ impl Release {
     /// The steps after the release commit.
     fn remote(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
     ) -> Result<(), Error> {
@@ -1111,7 +1132,41 @@ impl Release {
             );
             return Ok(());
         };
-        let forge = forge.as_ref();
+
+        // From here on the run lives on the network for an hour or more, and
+        // asks everything there again when a connection breaks. What it says
+        // of that belongs to the step it is in.
+        let outer = runner.tell;
+        let step = Cell::new("push");
+        let tell = |told: Told| {
+            if let Told::Began { step: began } = &told {
+                step.set(began);
+            }
+            outer(told);
+        };
+        let line = |line: &str| outer(Told::said(step.get(), line));
+        let patience = Patience {
+            every: forge.pace().every,
+            sleep: runner.sleep,
+            tell: &line,
+        };
+        let (registries, web) = (
+            Patient::new(runner.registries, patience),
+            Patient::new(runner.web, patience),
+        );
+        let forge_at = runner.forge;
+        let forge_at = |url: &str, provider: Provider| forge_at(url, provider);
+        let runner = &Runner {
+            registries: &registries,
+            web: &web,
+            record: runner.record,
+            forge: &forge_at,
+            machine: runner.machine,
+            now: runner.now,
+            sleep: runner.sleep,
+            tell: &tell,
+        };
+        let forge = &Patient::new(forge.as_ref(), patience);
 
         if !runner.stepping(report, "push", |runner, report| {
             self.push(runner, report, state)
@@ -1173,7 +1228,7 @@ impl Release {
         )
     }
 
-    fn push(&self, runner: &mut Runner, report: &mut Report, state: &mut Checkpoint) -> Flow {
+    fn push(&self, runner: &Runner, report: &mut Report, state: &mut Checkpoint) -> Flow {
         let Some(commit) = state.commit.clone() else {
             return Ok(false);
         };
@@ -1204,7 +1259,9 @@ impl Release {
             );
             return Ok(false);
         }
-        let tip = self.repo.git().remote_ref(&state.remote, &state.merge)?;
+        let tip = runner.over_the_network("push", || {
+            self.repo.git().remote_ref(&state.remote, &state.merge)
+        })?;
         if tip.as_deref() == Some(head.as_str()) {
             report.mark(
                 "push",
@@ -1228,7 +1285,7 @@ impl Release {
                 return Ok(false);
             }
             let refspec = format!("HEAD:{}", state.merge);
-            self.repo.git().push(&state.remote, &[&refspec])?;
+            runner.over_the_network("push", || self.repo.git().push(&state.remote, &[&refspec]))?;
             runner.say(
                 "push",
                 &format!("{} to {} {}", short(&head), state.remote, state.merge),
@@ -1247,7 +1304,7 @@ impl Release {
 
     fn ci(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
         forge: &dyn Forge,
@@ -1267,18 +1324,17 @@ impl Release {
         }
         let workflow = self.config.ci.workflow.clone();
         let branch = state.branch.clone();
-        let tell = &mut *runner.tell;
-        let waited = hosting::wait(
+        let waited = Watch {
             forge,
-            &pushed,
-            &|run| run.reference.as_deref() == Some(branch.as_str()),
-            &[workflow.as_str()],
-            forge.pace(),
-            runner.sleep,
-            &mut |runs| tell(Told::said("ci", &states(runs))),
-        )
-        .map_err(Error::Forge)?;
-        let lines = run_lines(waited.runs());
+            sha: &pushed,
+            keep: &|run| run.reference.as_deref() == Some(branch.as_str()),
+            expect: &[workflow.as_str()],
+            restarted: &[],
+            sleep: runner.sleep,
+            tell: &|line| runner.say("ci", line),
+        }
+        .wait()?;
+        let lines = run_lines(forge, waited.runs());
         match waited {
             Waited::Green { runs } => {
                 let ours = runs.iter().find(|r| r.workflow == workflow);
@@ -1317,6 +1373,24 @@ impl Release {
                 );
                 Ok(false)
             }
+            Waited::Dropped { .. } => {
+                let mut details = lines;
+                details.push(
+                    "the commit is as good as it was: `furca release resume` asks for a machine again"
+                        .to_owned(),
+                );
+                report.mark(
+                    "ci",
+                    StepStatus::Stopped,
+                    format!(
+                        "{} had no machine for CI on {}",
+                        self.config.ci.provider.label(),
+                        short(&pushed)
+                    ),
+                    details,
+                );
+                Ok(false)
+            }
             Waited::Missing { missing, .. } => {
                 report.mark(
                     "ci",
@@ -1347,7 +1421,7 @@ impl Release {
         }
     }
 
-    fn tag(&self, runner: &mut Runner, report: &mut Report, state: &mut Checkpoint) -> Flow {
+    fn tag(&self, runner: &Runner, report: &mut Report, state: &mut Checkpoint) -> Flow {
         let Some(green) = state.green.clone() else {
             return Ok(false);
         };
@@ -1379,7 +1453,7 @@ impl Release {
                         "tag",
                         StepStatus::Stopped,
                         "could not ask the registries before the tag".to_owned(),
-                        vec![why, "`furca release resume` asks again".to_owned()],
+                        vec![why.into(), "`furca release resume` asks again".to_owned()],
                     );
                     return Ok(false);
                 }
@@ -1407,7 +1481,8 @@ impl Release {
             .into_iter()
             .find(|t| t.name == tag)
             .map(|t| t.target);
-        let remote = self.repo.git().remote_ref(&state.remote, &name)?;
+        let remote =
+            runner.over_the_network("tag", || self.repo.git().remote_ref(&state.remote, &name))?;
         for (place, target) in [("here", &local), (state.remote.as_str(), &remote)] {
             if let Some(target) = target
                 && target != &green
@@ -1429,7 +1504,7 @@ impl Release {
             self.repo.git().tag(&tag, &green, Some(&tag))?;
         }
         if remote.is_none() {
-            self.repo.git().push(&state.remote, &[&name])?;
+            runner.over_the_network("tag", || self.repo.git().push(&state.remote, &[&name]))?;
         }
         state.tagged = Some(green.clone());
         save(&self.checkpoint_path(), state)?;
@@ -1449,7 +1524,7 @@ impl Release {
     /// be pushed is said, with the command that does it.
     fn mirrors_step(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &Checkpoint,
     ) -> Result<(), Error> {
@@ -1529,7 +1604,7 @@ impl Release {
         let Some(listed) = &self.config.page else {
             return Ok(false);
         };
-        let page = forge.page(&state.tag).map_err(Error::Forge)?;
+        let page = forge.page(&state.tag)?;
         Ok(page.is_some_and(|page| {
             !page.draft
                 && listed
@@ -1541,7 +1616,7 @@ impl Release {
 
     fn publish(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
         forge: &dyn Forge,
@@ -1584,7 +1659,7 @@ impl Release {
         };
         if expect.is_empty() {
             // Nothing named to wait for: the runs the tag started, if any.
-            for run in forge.runs(&tagged).map_err(Error::Forge)? {
+            for run in forge.runs(&tagged)? {
                 if keep(&run) && !expect.contains(&run.workflow) {
                     expect.push(run.workflow);
                 }
@@ -1592,21 +1667,24 @@ impl Release {
         }
         if !expect.is_empty() {
             let expected: Vec<&str> = expect.iter().map(String::as_str).collect();
-            let tell = &mut *runner.tell;
-            let waited = hosting::wait(
+            let waited = Watch {
                 forge,
-                &tagged,
-                &keep,
-                &expected,
-                forge.pace(),
-                runner.sleep,
-                &mut |runs| tell(Told::said("publish", &states(runs))),
-            )
-            .map_err(Error::Forge)?;
-            lines = run_lines(waited.runs());
+                sha: &tagged,
+                keep: &keep,
+                expect: &expected,
+                restarted: &[],
+                sleep: runner.sleep,
+                tell: &|line| runner.say("publish", line),
+            }
+            .wait()?;
+            lines = run_lines(forge, waited.runs());
             let stop = match &waited {
                 Waited::Green { .. } => None,
                 Waited::Red { .. } => Some(format!("a workflow of {tag} failed")),
+                Waited::Dropped { .. } => Some(format!(
+                    "{} had no machine for a workflow of {tag}",
+                    self.config.ci.provider.label()
+                )),
                 Waited::Missing { missing, .. } => Some(format!(
                     "{} did not start for {tag}: is its tag trigger on?",
                     missing.join(", ")
@@ -1665,7 +1743,7 @@ impl Release {
                 registries.push(label);
             }
         }
-        let page = forge.page(&tag).map_err(Error::Forge)?;
+        let page = forge.page(&tag)?;
         state.published = Some(registries.clone());
         state.page.clone_from(&page);
         save(&self.checkpoint_path(), state)?;
@@ -1698,8 +1776,7 @@ impl Release {
         let mut missing = Vec::new();
         for package in &self.config.package {
             let held = registries
-                .versions(package.registry, &package.name)
-                .map_err(Error::Forge)?
+                .versions(package.registry, &package.name)?
                 .unwrap_or_default();
             if !held.contains(version) {
                 missing.push(format!("{} `{}`", package.registry.label(), package.name));
@@ -1711,7 +1788,7 @@ impl Release {
     /// The shop windows of the tag, as `furca release verify` reads them.
     fn verify_step(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
         forge: &dyn Forge,
@@ -1784,7 +1861,7 @@ impl Release {
     /// and proves it is the release's own build.
     fn install_step(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
         forge: &dyn Forge,
@@ -1808,7 +1885,6 @@ impl Release {
             return Ok(true);
         }
         let bin = self.config.bin(post);
-        let tell = &mut *runner.tell;
         let checks = install::install(
             &Order {
                 root: &self.root,
@@ -1821,7 +1897,7 @@ impl Release {
             },
             forge,
             runner.machine,
-            &mut |line| tell(Told::said("install", line)),
+            &mut |line| runner.say("install", line),
         );
         let lines: Vec<String> = checks
             .iter()
@@ -1859,12 +1935,7 @@ impl Release {
 
     /// Deploys with turnout, which checks the stand's health and rolls a
     /// failed deploy back.
-    fn deploy_step(
-        &self,
-        runner: &mut Runner,
-        report: &mut Report,
-        state: &mut Checkpoint,
-    ) -> Flow {
+    fn deploy_step(&self, runner: &Runner, report: &mut Report, state: &mut Checkpoint) -> Flow {
         if self.config.post.deploy.is_none() {
             report.mark(
                 "deploy",
@@ -1922,7 +1993,7 @@ impl Release {
     /// out and proven, and the box is still there to tick by hand.
     fn notes_step(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &Checkpoint,
         forge: &dyn Forge,
@@ -1965,7 +2036,7 @@ impl Release {
 
     fn record(
         &self,
-        runner: &mut Runner,
+        runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
         forge: &dyn Forge,
@@ -2031,20 +2102,27 @@ fn status_word(status: Status) -> &'static str {
     }
 }
 
-fn states(runs: &[Run]) -> String {
-    if runs.is_empty() {
-        return "waiting for the runs to start".to_owned();
+/// The runs, a line each, and under one that ended badly the jobs that did and
+/// what their logs say: the reason is read where the release stopped. Runs
+/// whose jobs the forge does not tell are named all the same.
+fn run_lines(forge: &dyn Forge, runs: &[Run]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for run in runs {
+        lines.push(format!(
+            "{} {}: {}",
+            run.workflow,
+            run.state.word(),
+            run.url
+        ));
+        if !run.state.done() || run.state.green() {
+            continue;
+        }
+        for job in failures(forge, run).unwrap_or_default() {
+            lines.push(format!("  {}", job.said()));
+            lines.extend(job.log.iter().map(|line| format!("    {line}")));
+        }
     }
-    runs.iter()
-        .map(|r| format!("{} {}", r.workflow, r.state.word()))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn run_lines(runs: &[Run]) -> Vec<String> {
-    runs.iter()
-        .map(|r| format!("{} {}: {}", r.workflow, r.state.word(), r.url))
-        .collect()
+    lines
 }
 
 fn short(id: &str) -> &str {

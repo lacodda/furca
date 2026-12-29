@@ -55,7 +55,10 @@ CI is green.
 With `--wait-ci` it then waits for the workflow runs the push started on the
 branch, and stops waiting as soon as one fails - on the remote named, or on the
 one the branch goes to by default, not on each mirror. Progress goes to
-standard error; the answer goes to standard output.
+standard error; the answer goes to standard output. A connection that breaks and
+a forge with no machine free do not end the wait, and under a run that failed
+stands [why](/furca/reference/checks/): the job, the step and the lines of its
+log.
 
 ## Forges
 
@@ -75,7 +78,8 @@ which a public repository allows at a lower rate:
 
 With a token the runs are asked about every 15 seconds; without one, every
 minute - GitHub answers sixty anonymous questions an hour. The runs have five
-minutes to appear and two hours to finish. A token is sent, never printed.
+minutes to appear and two hours to finish. A log is shown only to a token, and a
+run is started again only by one. A token is sent, never printed.
 
 ## JSON
 
@@ -90,7 +94,7 @@ $ furca push --wait-ci --json
   "ci": {
     "outcome": "green",
     "runs": [
-      { "id": 1, "workflow": "ci.yml", "name": "CI", "event": "push", "reference": "main", "state": "success", "url": "https://github.com/acme/app/actions/runs/1" }
+      { "id": 1, "attempt": 1, "workflow": "ci.yml", "name": "CI", "event": "push", "reference": "main", "state": "success", "url": "https://github.com/acme/app/actions/runs/1", "jobs": [] }
     ]
   }
 }
@@ -101,13 +105,13 @@ $ furca push --wait-ci --json
 | `pushed[]` | Each remote the branch reached, in order: the branch there, the commit, `forced` with a lease, `upstream_set` when the branch follows it from now on. |
 | `failed[]` | Each remote that refused, with git's words in `error`. |
 | `ci` | `null` without `--wait-ci`. |
-| `ci.outcome` | `green` - every run ended and none failed; `red` - one failed or was cancelled; `missing` - no run started within five minutes (with `missing`, the workflows that never appeared); `timeout` - runs were still going after two hours. |
-| `ci.runs[].state` | `pending`, `success`, `skipped`, `cancelled` or `failure`. |
+| `ci.outcome` | `green` - every run ended and none failed; `red` - one failed or was cancelled; `dropped` - the forge had no machine for one, and none after it was started again; `missing` - no run started within five minutes (with `missing`, the workflows that never appeared); `timeout` - runs were still going after two hours. |
+| `ci.runs[]` | As in [checks](/furca/reference/checks/#json): `state` is `pending`, `success`, `skipped`, `cancelled`, `dropped` or `failure`, and `jobs` say why. |
 
 ## Exit status
 
 `0` when every push went through and, with `--wait-ci`, CI is green; `1` when
-CI is red, missing or still running; `2` when a remote refused - after saying
+CI is red, had no machine, is missing or still running; `2` when a remote refused - after saying
 which ones took it - or the forge could not be asked.
 
 ## Options

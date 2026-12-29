@@ -10,12 +10,10 @@
 use std::io::{IsTerminal, Write};
 
 use furca_core::{Fetched, Moved, Progress, Pulled, Pushed, Reconcile, Remote, Remotes};
-use furca_release::hosting::{self, Waited};
 use serde::Serialize;
 
 use crate::{
-    Answer, Common, RemoteCommand, emit, forge, not_a_forge, open, provider_of, say, short, states,
-    waited_lines,
+    Answer, Common, RemoteCommand, checks, emit, forge, not_a_forge, open, provider_of, say, short,
 };
 
 /// A run's progress, on one line of standard error rewritten as it goes.
@@ -110,7 +108,7 @@ struct Pushes {
     /// Each remote it did not, and git's words for why.
     failed: Vec<NotPushed>,
     /// How the CI runs the push started ended; `null` without `--wait-ci`.
-    ci: Option<Waited>,
+    ci: Option<checks::Ended>,
 }
 
 #[derive(Serialize)]
@@ -191,16 +189,12 @@ pub(crate) fn push(
             let forge =
                 forge(&url, provider_of(&repo)).ok_or_else(|| not_a_forge(&pushed.remote, &url))?;
             let there = pushed.to.trim_start_matches("refs/heads/").to_owned();
-            let waited = hosting::wait(
-                forge.as_ref(),
+            pushes.ci = Some(checks::wait(
+                &checks::patient(forge.as_ref()),
                 &pushed.commit,
                 &|run| run.reference.as_deref() == Some(there.as_str()),
                 &[],
-                forge.pace(),
-                &std::thread::sleep,
-                &mut |runs| say("ci", &states(runs)),
-            )?;
-            pushes.ci = Some(waited);
+            )?);
         }
     }
 
@@ -210,8 +204,8 @@ pub(crate) fn push(
         return Err(format!("not pushed to {}", names.join(", ")));
     }
     Ok(match &pushes.ci {
-        None | Some(Waited::Green { .. }) => Answer::Yes,
-        Some(_) => Answer::No,
+        Some(ci) if !ci.green() => Answer::No,
+        _ => Answer::Yes,
     })
 }
 
@@ -392,7 +386,7 @@ fn pushes_text(pushes: &Pushes) -> String {
         out.push(format!("Not pushed to {}: {}", failed.remote, failed.error));
     }
     if let Some(ci) = &pushes.ci {
-        out.extend(waited_lines(ci));
+        out.extend(checks::ended_lines(ci));
     }
     out.join("\n")
 }

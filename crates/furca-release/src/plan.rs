@@ -525,7 +525,9 @@ impl Release {
                 registry: package.registry,
                 name: package.name.clone(),
                 versions: match registries {
-                    Some(registries) => registries.versions(package.registry, &package.name),
+                    Some(registries) => registries
+                        .versions(package.registry, &package.name)
+                        .map_err(String::from),
                     None => Err(String::new()),
                 },
             })

@@ -203,6 +203,40 @@ fn in_a_worktree(losses: &crate::worktree::WorktreeLosses) -> String {
     .join(", ")
 }
 
+impl Error {
+    /// Whether git lost its way to a remote - a name that did not resolve, a
+    /// connection refused, broken off or never answered, a server that is down -
+    /// rather than being told no. It says nothing of what was asked, and the
+    /// same command may go through in a minute.
+    pub fn lost_the_remote(&self) -> bool {
+        const SAID: [&str; 18] = [
+            "could not resolve host",
+            "couldn't resolve host",
+            "failed to connect",
+            "couldn't connect to server",
+            "connection refused",
+            "connection reset",
+            "connection timed out",
+            "connection was reset",
+            "operation timed out",
+            "network is unreachable",
+            "empty reply from server",
+            "recv failure",
+            "send failure",
+            "the remote end hung up unexpectedly",
+            "early eof",
+            "requested url returned error: 5",
+            "ssl_error_syscall",
+            "tls connect error",
+        ];
+        let Error::Git { stderr, .. } = self else {
+            return false;
+        };
+        let stderr = stderr.to_lowercase();
+        SAID.iter().any(|said| stderr.contains(said))
+    }
+}
+
 /// What a submodule alone holds, as [`Error::Adrift`] says it.
 fn on_no_branch(commits: usize) -> String {
     if commits == 1 {
@@ -225,4 +259,38 @@ where
     E: Into<Source>,
 {
     move |error| variant(error.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    fn said(stderr: &str) -> Error {
+        Error::Git {
+            command: "git push origin".to_owned(),
+            code: Some(128),
+            stderr: stderr.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_remote_that_was_lost_is_told_from_one_that_said_no() {
+        for lost in [
+            "fatal: unable to access 'https://example.com/x.git/': Could not resolve host: example.com",
+            "fatal: unable to access 'https://example.com/x.git/': Failed to connect to example.com port 443 after 21040 ms: Couldn't connect to server",
+            "error: RPC failed; curl 56 Recv failure: Connection was reset\nfatal: the remote end hung up unexpectedly",
+            "fatal: unable to access 'https://example.com/x.git/': The requested URL returned error: 503",
+            "ssh: connect to host example.com port 22: Connection timed out",
+        ] {
+            assert!(said(lost).lost_the_remote(), "{lost}");
+        }
+        for no in [
+            " ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs",
+            " ! [remote rejected] main -> main (pre-receive hook declined)",
+            "fatal: unable to access 'https://example.com/x.git/': The requested URL returned error: 403",
+        ] {
+            assert!(!said(no).lost_the_remote(), "{no}");
+        }
+        assert!(!Error::Remote("there is no origin".to_owned()).lost_the_remote());
+    }
 }

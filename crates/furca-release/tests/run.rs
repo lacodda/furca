@@ -10,10 +10,10 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use furca_release::hosting::{Forge, Pace, Page, Run, State};
+use furca_release::hosting::{Forge, Job, Pace, Page, Run, State};
 use furca_release::{
     CHECKPOINT, Local, Machine, Output, Provider, Reading, Record, Registries, Registry, Release,
-    Report, Runner, Shipped, StepStatus, TARGET, Told, Web,
+    Report, Runner, Shipped, StepStatus, TARGET, Told, Unanswered, Web,
 };
 use semver::Version;
 
@@ -373,6 +373,14 @@ struct World {
     notes_refused: Cell<bool>,
     /// The remote's address is no forge furca can read.
     no_forge: Cell<bool>,
+    /// How many of the next questions about the runs, the page and the
+    /// registry get no answer.
+    silent: Cell<usize>,
+    /// The jobs of CI that did not end well, and what a log of theirs says.
+    bad_jobs: RefCell<Vec<Job>>,
+    log: RefCell<String>,
+    /// How often CI was started again; once it is, it passes.
+    reruns: Cell<u64>,
 }
 
 /// What the line's release notes end with.
@@ -407,17 +415,33 @@ impl World {
             notes: RefCell::new(Some(LIVE_NOTES.to_owned())),
             notes_refused: Cell::new(false),
             no_forge: Cell::new(false),
+            silent: Cell::new(0),
+            bad_jobs: RefCell::new(Vec::new()),
+            log: RefCell::new(String::new()),
+            reruns: Cell::new(0),
         })
+    }
+
+    /// Whether the connection breaks on this question.
+    fn silence(&self) -> Result<(), Unanswered> {
+        let left = self.silent.get();
+        if left == 0 {
+            return Ok(());
+        }
+        self.silent.set(left - 1);
+        Err(Unanswered::passing("the forge did not answer"))
     }
 }
 
 struct FakeForge(Rc<World>);
 
 impl Forge for FakeForge {
-    fn runs(&self, _sha: &str) -> Result<Vec<Run>, String> {
+    fn runs(&self, _sha: &str) -> Result<Vec<Run>, Unanswered> {
         self.0.forge_asked.set(self.0.forge_asked.get() + 1);
+        self.0.silence()?;
         let run = |workflow: &str, reference: &str, state: State| Run {
             id: 1,
+            attempt: 1 + self.0.reruns.get(),
             workflow: workflow.to_owned(),
             name: workflow.to_owned(),
             event: "push".to_owned(),
@@ -438,7 +462,23 @@ impl Forge for FakeForge {
         ])
     }
 
-    fn page(&self, tag: &str) -> Result<Option<Page>, String> {
+    fn bad_jobs(&self, _run: &Run) -> Result<Vec<Job>, Unanswered> {
+        Ok(self.0.bad_jobs.borrow().clone())
+    }
+
+    fn log(&self, _job: &Job) -> Result<String, Unanswered> {
+        Ok(self.0.log.borrow().clone())
+    }
+
+    fn rerun(&self, run: &Run) -> Result<(), Unanswered> {
+        assert_eq!(run.workflow, "ci.yml");
+        self.0.reruns.set(self.0.reruns.get() + 1);
+        self.0.ci.set(State::Success);
+        Ok(())
+    }
+
+    fn page(&self, tag: &str) -> Result<Option<Page>, Unanswered> {
+        self.0.silence()?;
         let lacks = self.0.page_lacks.borrow();
         let extra = self.0.extra_asset.borrow();
         let assets = [
@@ -456,7 +496,7 @@ impl Forge for FakeForge {
         }))
     }
 
-    fn download(&self, tag: &str, asset: &str) -> Result<Vec<u8>, String> {
+    fn download(&self, tag: &str, asset: &str) -> Result<Vec<u8>, Unanswered> {
         if let Some((name, bytes)) = &*self.0.extra_asset.borrow()
             && name == asset
         {
@@ -466,13 +506,13 @@ impl Forge for FakeForge {
         Ok(self.0.archive.clone())
     }
 
-    fn notes(&self, _tag: &str) -> Result<Option<String>, String> {
+    fn notes(&self, _tag: &str) -> Result<Option<String>, Unanswered> {
         Ok(self.0.notes.borrow().clone())
     }
 
-    fn set_notes(&self, _tag: &str, notes: &str) -> Result<(), String> {
+    fn set_notes(&self, _tag: &str, notes: &str) -> Result<(), Unanswered> {
         if self.0.notes_refused.get() {
-            return Err("the token cannot write releases".to_owned());
+            return Err(Unanswered::refusal("the token cannot write releases"));
         }
         *self.0.notes.borrow_mut() = Some(notes.to_owned());
         Ok(())
@@ -487,6 +527,7 @@ impl Forge for FakeForge {
             every: Duration::from_secs(1),
             appear: Duration::from_secs(3),
             limit: Duration::from_secs(10),
+            again: Duration::from_secs(4),
         }
     }
 }
@@ -494,8 +535,9 @@ impl Forge for FakeForge {
 struct FakeRegistries(Rc<World>);
 
 impl Registries for FakeRegistries {
-    fn versions(&self, registry: Registry, name: &str) -> Result<Option<Vec<Version>>, String> {
+    fn versions(&self, registry: Registry, name: &str) -> Result<Option<Vec<Version>>, Unanswered> {
         assert_eq!((registry, name), (Registry::Crates, "demo"));
+        self.0.silence()?;
         Ok(self.0.held.borrow().clone())
     }
 }
@@ -503,7 +545,7 @@ impl Registries for FakeRegistries {
 struct FakeWeb(Rc<World>);
 
 impl Web for FakeWeb {
-    fn status(&self, url: &str) -> Result<u16, String> {
+    fn status(&self, url: &str) -> Result<u16, Unanswered> {
         assert_eq!(url, "https://demo.example/");
         Ok(if self.0.dead.borrow().as_deref() == Some(url) {
             404
@@ -595,6 +637,14 @@ enum Mode {
 /// Runs or resumes the release in `pair` against `world`, and returns the
 /// report and every line the run said.
 fn go(pair: &Pair, world: &Rc<World>, mode: Mode) -> (Report, Vec<String>) {
+    attempt(pair, world, mode).expect("the run answers")
+}
+
+fn attempt(
+    pair: &Pair,
+    world: &Rc<World>,
+    mode: Mode,
+) -> Result<(Report, Vec<String>), furca_release::Error> {
     let release = Release::open(pair.work()).expect("release.toml reads");
     let registries = FakeRegistries(world.clone());
     let web = FakeWeb(world.clone());
@@ -609,16 +659,16 @@ fn go(pair: &Pair, world: &Rc<World>, mode: Mode) -> (Report, Vec<String>) {
         (!forge_world.no_forge.get())
             .then(|| Box::new(FakeForge(forge_world.clone())) as Box<dyn Forge>)
     };
-    let mut said = Vec::new();
-    let mut tell = |told: Told| match told {
-        Told::Said { step, line } => said.push(format!("{step}: {line}")),
+    let said = RefCell::new(Vec::new());
+    let tell = |told: Told| match told {
+        Told::Said { step, line } => said.borrow_mut().push(format!("{step}: {line}")),
         Told::Began { step } => world.told.borrow_mut().push(format!("began {step}")),
         Told::Ended { step } => world
             .told
             .borrow_mut()
             .push(format!("ended {} {:?}", step.name, step.status)),
     };
-    let mut runner = Runner {
+    let runner = Runner {
         registries: &registries,
         web: &web,
         record: Some(&record),
@@ -626,14 +676,13 @@ fn go(pair: &Pair, world: &Rc<World>, mode: Mode) -> (Report, Vec<String>) {
         machine: &machine,
         now: &|| UNIX_EPOCH + Duration::from_secs(NOW),
         sleep: &|_| {},
-        tell: &mut tell,
+        tell: &tell,
     };
     let report = match mode {
-        Mode::Run => release.run(&mut runner),
-        Mode::Resume => release.resume(&mut runner),
-    }
-    .expect("the run answers");
-    (report, said)
+        Mode::Run => release.run(&runner),
+        Mode::Resume => release.resume(&runner),
+    }?;
+    Ok((report, said.into_inner()))
 }
 
 fn status(report: &Report, step: &str) -> StepStatus {
@@ -1078,6 +1127,87 @@ fn a_red_ci_stops_before_the_tag_and_resume_carries_on() {
     assert!(!pair.checkpoint().exists());
 }
 
+fn ci_job(name: &str, state: State) -> Job {
+    Job {
+        id: 7,
+        name: name.to_owned(),
+        state,
+        step: (state == State::Failure).then(|| "Test".to_owned()),
+        url: "https://ci.example/job/7".to_owned(),
+        log: Vec::new(),
+        queued: "2026-10-11T10:00:00Z".to_owned(),
+        ended: "2026-10-11T10:15:00Z".to_owned(),
+    }
+}
+
+/// The reason is read where the release stopped, not looked for on a page.
+#[test]
+fn a_red_ci_says_which_job_failed_and_why() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.ci.set(State::Failure);
+    *world.bad_jobs.borrow_mut() = vec![ci_job("ubuntu-latest", State::Failure)];
+    *world.log.borrow_mut() = "running 2 tests\ntest reads ... FAILED\n".to_owned();
+    let (report, _) = go(&pair, &world, Mode::Run);
+    let stop = report.stopped().expect("stopped");
+    assert_eq!(stop.name, "ci");
+    let details = stop.details.join("\n");
+    assert!(
+        details.contains("`ubuntu-latest` failed at `Test`\n    test reads ... FAILED"),
+        "{details}"
+    );
+}
+
+/// A forge short of machines says nothing of the commit: the run is started
+/// again, by the release when nobody else does it, and the release goes on.
+#[test]
+fn a_ci_that_had_no_machine_is_started_again_and_waited_for() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.ci.set(State::Cancelled);
+    *world.bad_jobs.borrow_mut() = vec![ci_job("macos-latest", State::Dropped)];
+    let (report, said) = go(&pair, &world, Mode::Run);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    assert_eq!(world.reruns.get(), 1);
+    assert!(
+        said.contains(&"ci: ci.yml is started again".to_owned()),
+        "{said:#?}"
+    );
+}
+
+/// The connection breaks while CI is waited for: the release says so and goes
+/// on. One that does not come back in a quarter of an hour stops it, and a
+/// resume carries it on.
+#[test]
+fn a_connection_that_breaks_does_not_end_a_release() {
+    let stopped_at_ci = || {
+        let pair = Pair::new(PASS);
+        let world = World::new(&pair);
+        world.ci.set(State::Failure);
+        let (report, _) = go(&pair, &world, Mode::Run);
+        assert_eq!(stopped_at(&report), "ci");
+        world.ci.set(State::Success);
+        (pair, world)
+    };
+
+    let (pair, world) = stopped_at_ci();
+    world.silent.set(3);
+    let (report, said) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    let heard = said
+        .iter()
+        .filter(|line| line.starts_with("ci: the forge did not answer; asking again in"))
+        .count();
+    assert_eq!(heard, 3, "{said:#?}");
+
+    let (pair, world) = stopped_at_ci();
+    world.silent.set(8);
+    let error = attempt(&pair, &world, Mode::Resume).expect_err("it gave up");
+    assert_eq!(error.to_string(), "the forge did not answer");
+    let (report, said) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+}
+
 #[test]
 fn resume_with_nothing_under_way_says_so() {
     let pair = Pair::new(PASS);
@@ -1112,12 +1242,12 @@ fn an_interrupted_run_is_taken_back_by_the_next() {
         let forge = |_: &str, _: Provider| -> Option<Box<dyn Forge>> {
             Some(Box::new(FakeForge(world.clone())))
         };
-        let mut tell = |told: Told| {
+        let tell = |told: Told| {
             if matches!(told, Told::Said { step: "gate", .. }) {
                 panic!("killed");
             }
         };
-        let mut runner = Runner {
+        let runner = Runner {
             registries: &registries,
             web: &web,
             record: None,
@@ -1125,9 +1255,9 @@ fn an_interrupted_run_is_taken_back_by_the_next() {
             machine: &machine,
             now: &|| UNIX_EPOCH + Duration::from_secs(NOW),
             sleep: &|_| {},
-            tell: &mut tell,
+            tell: &tell,
         };
-        let _ = release.run(&mut runner);
+        let _ = release.run(&runner);
     }));
     assert!(killed.is_err());
     assert!(

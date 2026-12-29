@@ -9,7 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use furca_release::{
     Error, Origin, Plan, Reading, Record, Registries, Registry, Release, Shipped, Sources, Stage,
-    Status,
+    Status, Unanswered,
 };
 use semver::Version;
 
@@ -182,7 +182,11 @@ impl Held {
 }
 
 impl Registries for Held {
-    fn versions(&self, registry: Registry, _name: &str) -> Result<Option<Vec<Version>>, String> {
+    fn versions(
+        &self,
+        registry: Registry,
+        _name: &str,
+    ) -> Result<Option<Vec<Version>>, Unanswered> {
         *self.asked.borrow_mut() += 1;
         let held = match registry {
             Registry::Crates => &self.crates,
@@ -196,7 +200,7 @@ impl Registries for Held {
                     .collect(),
             )),
             Ok(None) => Ok(None),
-            Err(why) => Err((*why).to_owned()),
+            Err(why) => Err(Unanswered::refusal(*why)),
         }
     }
 }

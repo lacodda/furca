@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use crate::patience::Unanswered;
+
 /// Why a release could not be planned or run at all.
 ///
 /// A plan that finds problems is not an error: it is a plan whose checks
@@ -51,4 +53,10 @@ pub enum Error {
     Forge(String),
     #[error("the release checkpoint {} cannot be read: {why}; delete it to start over", path.display())]
     Checkpoint { path: PathBuf, why: String },
+}
+
+impl From<Unanswered> for Error {
+    fn from(error: Unanswered) -> Error {
+        Error::Forge(error.why)
+    }
 }

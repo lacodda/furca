@@ -14,6 +14,7 @@ use crate::error::Error;
 use crate::hosting::Forge;
 use crate::install::{self, InstallTo, Machine, Order};
 use crate::manifest;
+use crate::patience::Unanswered;
 use crate::plan::{Check, Release, Status};
 use crate::registry::Registries;
 use crate::version;
@@ -22,7 +23,7 @@ use crate::version;
 pub trait Web {
     /// The HTTP status `url` finally answers with, redirects followed; `Err`
     /// when it does not answer at all.
-    fn status(&self, url: &str) -> Result<u16, String>;
+    fn status(&self, url: &str) -> Result<u16, Unanswered>;
 }
 
 /// What a verification asks besides the repository.
@@ -124,7 +125,7 @@ impl Release {
                     Vec::new(),
                 );
             }
-            Err(why) => return check("page", Status::Fail, why, Vec::new()),
+            Err(error) => return check("page", Status::Fail, error.why, Vec::new()),
         };
         if page.draft {
             return check(
