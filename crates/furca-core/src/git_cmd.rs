@@ -342,6 +342,16 @@ impl Git<'_> {
         self.reach(&args, None).map(drop)
     }
 
+    /// Fetches exactly `refspecs` from `remote`, and no tag that only follows
+    /// them: what a release takes back from its remote, a tag its CI set or
+    /// the commits somebody pushed on top of it. A branch is fetched as a
+    /// person fetches it with [`Git::fetch`].
+    pub fn fetch_refs(&self, remote: &str, refspecs: &[&str]) -> Result<(), Error> {
+        let mut args = vec!["fetch", "--quiet", "--no-tags", remote];
+        args.extend_from_slice(refspecs);
+        self.reach(&args, None).map(drop)
+    }
+
     /// Has git write the commit-graph file for every commit reachable from
     /// a ref, as a new layer over what is there (ADR 0010).
     pub fn write_commit_graph(&self) -> Result<(), Error> {

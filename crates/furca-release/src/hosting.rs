@@ -137,6 +137,11 @@ pub trait Forge {
     /// Writes the notes on the release page of `tag`.
     fn set_notes(&self, tag: &str, notes: &str) -> Result<(), Unanswered>;
 
+    /// Deletes the drafts laid out for `tag`, which nobody but the
+    /// repository's own people has seen, and says how many there were. A page
+    /// that is out is never touched.
+    fn drop_drafts(&self, tag: &str) -> Result<usize, Unanswered>;
+
     /// Where a person sees the repository's runs.
     fn actions_url(&self) -> String;
 
@@ -573,6 +578,36 @@ impl Forge for Http {
         }
     }
 
+    fn drop_drafts(&self, tag: &str) -> Result<usize, Unanswered> {
+        let label = self.place.provider.label();
+        if self.token.is_none() {
+            return Err(Unanswered::refusal(format!(
+                "{label} shows a draft to nobody without a token"
+            )));
+        }
+        // A draft answers to no tag: it is found in the list.
+        let list = self
+            .get(&format!(
+                "{}/releases?per_page=100&limit=50",
+                self.repo_path()
+            ))?
+            .unwrap_or_default();
+        let mut dropped = 0;
+        for id in drafts_for(&list, tag) {
+            let url = format!("{}{}/releases/{id}", self.place.api(), self.repo_path());
+            let answer = self
+                .headed(self.agent.delete(&url), "application/json")
+                .call()
+                .map_err(|e| Unanswered::from_client(&format!("{label} did not answer"), &e))?;
+            match answer.status().as_u16() {
+                // Gone already is as good.
+                200..=299 | 404 => dropped += 1,
+                _ => return Err(self.refused(&answer, &format!("deleting the draft of {tag}"))),
+            }
+        }
+        Ok(dropped)
+    }
+
     fn actions_url(&self) -> String {
         format!(
             "{}/{}/{}/actions",
@@ -587,6 +622,19 @@ fn text(value: &serde_json::Value, key: &str) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or_default()
         .to_owned()
+}
+
+/// The ids of the drafts laid out for `tag`, in a list of releases.
+fn drafts_for(list: &serde_json::Value, tag: &str) -> Vec<u64> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|release| {
+            text(release, "tag_name") == tag
+                && release.get("draft").and_then(|d| d.as_bool()) == Some(true)
+        })
+        .filter_map(|release| release.get("id")?.as_u64())
+        .collect()
 }
 
 /// A job of GitHub's `jobs`, if it ended badly, and whether a machine ever

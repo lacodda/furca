@@ -156,6 +156,67 @@ pub(crate) fn put_back(text: &str) -> Result<String, String> {
     Ok(out.concat())
 }
 
+/// Whether the workflow `text` sets the tag of a release itself: a job of it
+/// may write to the repository, and has a step that pushes a tag or puts a
+/// release page out. Such a CI releases in one pass - it checks the release
+/// commit, builds from it, and tags it once everything is green.
+pub(crate) fn sets_the_tag(text: &str) -> bool {
+    let Ok(docs) = YamlLoader::load_from_str(text) else {
+        return false;
+    };
+    let Some(doc) = docs.first() else {
+        return false;
+    };
+    let writes = |permissions: &Yaml| match permissions {
+        Yaml::String(all) => all == "write-all",
+        map => map["contents"].as_str() == Some("write"),
+    };
+    let Some(jobs) = doc["jobs"].as_hash() else {
+        return false;
+    };
+    jobs.values().any(|job| {
+        // What a job says of its permissions replaces what the workflow says.
+        let permissions = match &job["permissions"] {
+            Yaml::BadValue => &doc["permissions"],
+            own => own,
+        };
+        writes(permissions)
+            && job["steps"].as_vec().is_some_and(|steps| {
+                steps
+                    .iter()
+                    .filter_map(|step| step["run"].as_str())
+                    .flat_map(str::lines)
+                    .any(|line| {
+                        line.contains("gh release create")
+                            || (line.contains("git push") && line.contains("refs/tags/"))
+                    })
+            })
+    })
+}
+
+/// Whether a step of the workflow `text` starts the workflow `other` by name.
+pub(crate) fn starts_by_name(text: &str, other: &str) -> bool {
+    let Ok(docs) = YamlLoader::load_from_str(text) else {
+        return false;
+    };
+    let jobs = docs.first().and_then(|doc| doc["jobs"].as_hash());
+    jobs.into_iter()
+        .flat_map(|jobs| jobs.values())
+        .filter_map(|job| job["steps"].as_vec())
+        .flatten()
+        .filter_map(|step| step["run"].as_str())
+        .flat_map(str::lines)
+        .any(|line| line.contains("gh workflow run") && line.contains(other))
+}
+
+/// Whether the workflow `text` is started by the end of another one's run.
+pub(crate) fn follows_a_run(text: &str) -> bool {
+    YamlLoader::load_from_str(text)
+        .ok()
+        .and_then(|docs| docs.into_iter().next())
+        .is_some_and(|doc| doc["on"]["workflow_run"] != Yaml::BadValue)
+}
+
 /// What follows `on:` when `line` is the top-level `on` key.
 fn on_key(line: &str) -> Option<&str> {
     ["on:", "\"on\":", "'on':"]
@@ -316,6 +377,46 @@ mod tests {
         let filter = ["v*".to_owned(), "!v*-rc*".to_owned()];
         assert!(included(&filter, "v1.0.0"));
         assert!(!included(&filter, "v1.0.0-rc.1"));
+    }
+
+    #[test]
+    fn a_ci_that_releases_says_so_by_what_it_may_do_and_does() {
+        let ci = |permissions: &str, run: &str| {
+            format!(
+                "name: CI\non: push\njobs:\n  check:\n    runs-on: x\n    steps:\n      - run: cargo test\n  out:\n    runs-on: x\n{permissions}    steps:\n      - uses: actions/checkout@v7\n      - run: |\n          echo out\n          {run}\n"
+            )
+        };
+        let write = "    permissions:\n      contents: write\n";
+        let push = "git push origin \"refs/tags/$TAG\"";
+        assert!(sets_the_tag(&ci(write, push)));
+        assert!(sets_the_tag(&ci(
+            write,
+            "gh release create \"$TAG\" page/*"
+        )));
+        assert!(sets_the_tag(&ci("    permissions: write-all\n", push)));
+        // It may write and does not release; it would like to and may not.
+        assert!(!sets_the_tag(&ci(write, "git push origin main")));
+        assert!(!sets_the_tag(&ci("", push)));
+        assert!(!sets_the_tag(&ci(
+            "    permissions:\n      contents: read\n",
+            push
+        )));
+        // A job's own word replaces the workflow's.
+        let wide = ci("", push).replace("jobs:", "permissions:\n  contents: write\njobs:");
+        assert!(sets_the_tag(&wide));
+        let narrow = ci("    permissions:\n      contents: read\n", push)
+            .replace("jobs:", "permissions:\n  contents: write\njobs:");
+        assert!(!sets_the_tag(&narrow));
+        assert!(!sets_the_tag("name: CI\n"));
+        assert!(!sets_the_tag("a: [\n"));
+
+        let starts = ci(write, "gh workflow run publish.yml --ref \"$TAG\"");
+        assert!(starts_by_name(&starts, "publish.yml"));
+        assert!(!starts_by_name(&starts, "docs.yml"));
+        assert!(follows_a_run(
+            "on:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\n"
+        ));
+        assert!(!follows_a_run("on:\n  push:\n"));
     }
 
     #[test]

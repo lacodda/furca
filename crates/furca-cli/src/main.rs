@@ -28,8 +28,8 @@ use furca_core::{
 };
 use furca_release::hosting::forge_at as forge;
 use furca_release::{
-    Check, Config, Local, Output, Plan, Provider, Release, Report, Runner, Shops, Sources, Status,
-    Told, Verified,
+    Abandoned, Check, Config, Local, Output, Plan, Provider, Release, Report, Runner, Shops,
+    Sources, Status, Told, Verified,
 };
 use serde::Serialize;
 
@@ -576,6 +576,11 @@ enum ReleaseCommand {
         #[command(flatten)]
         common: Common,
     },
+    /// Give up a release under way that cannot be carried on. What is out stays out; the next run starts afresh.
+    Abandon {
+        #[command(flatten)]
+        common: Common,
+    },
     /// Check the shop windows of a release: its page and files, the registries, the links.
     Verify {
         #[command(flatten)]
@@ -857,10 +862,34 @@ fn run(command: Command) -> Result<Answer, String> {
         } => checks::checks(&common, &revision, wait, rerun),
         Command::Release {
             command: ReleaseCommand::Run { common },
-        } => release_run(&common, false),
+        } => release_run(
+            &common,
+            |release, runner| {
+                let report = release.run(runner)?;
+                Ok((report.released, report))
+            },
+            report_text,
+        ),
         Command::Release {
             command: ReleaseCommand::Resume { common },
-        } => release_run(&common, true),
+        } => release_run(
+            &common,
+            |release, runner| {
+                let report = release.resume(runner)?;
+                Ok((report.released, report))
+            },
+            report_text,
+        ),
+        Command::Release {
+            command: ReleaseCommand::Abandon { common },
+        } => release_run(
+            &common,
+            |release, runner| {
+                let abandoned = release.abandon(runner)?;
+                Ok((abandoned.given_up, abandoned))
+            },
+            abandoned_text,
+        ),
         Command::Release {
             command:
                 ReleaseCommand::Verify {
@@ -917,7 +946,13 @@ fn output_for(common: &Common) -> Output {
     }
 }
 
-fn release_run(common: &Common, resume: bool) -> Result<Answer, String> {
+/// Does `act` on the release with the world a run works in, and shows what it
+/// answered; `act` says whether that is a yes.
+fn release_run<T: serde::Serialize>(
+    common: &Common,
+    act: impl FnOnce(&Release, &Runner) -> Result<(bool, T), furca_release::Error>,
+    text: fn(&T) -> String,
+) -> Result<Answer, String> {
     let release = Release::open(&common.repo).map_err(|e| e.to_string())?;
     let http = furca_release::Http::default();
     let factory = |url: &str, provider: Provider| forge(url, Some(provider));
@@ -939,18 +974,15 @@ fn release_run(common: &Common, resume: bool) -> Result<Answer, String> {
         sleep: &std::thread::sleep,
         tell: &progress,
     };
-    let report = if resume {
-        release.resume(&runner)
-    } else {
-        release.run(&runner)
-    }
-    .map_err(|e| e.to_string())?;
-    emit(common.json, &report, report_text)?;
-    Ok(if report.released {
-        Answer::Yes
-    } else {
-        Answer::No
-    })
+    let (yes, answer) = act(&release, &runner).map_err(|e| e.to_string())?;
+    emit(common.json, &answer, text)?;
+    Ok(if yes { Answer::Yes } else { Answer::No })
+}
+
+fn abandoned_text(abandoned: &Abandoned) -> String {
+    let mut out = vec![format!("{} {}", abandoned.project, abandoned.summary)];
+    out.extend(abandoned.details.iter().map(|line| format!("  {line}")));
+    out.join("\n")
 }
 
 fn release_verify(common: &Common, tag: Option<String>, install: bool) -> Result<Answer, String> {

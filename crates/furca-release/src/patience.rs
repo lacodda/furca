@@ -200,6 +200,10 @@ impl<T: Forge + ?Sized> Forge for Patient<'_, T> {
         self.patience.ask(|| self.asked.set_notes(tag, notes))
     }
 
+    fn drop_drafts(&self, tag: &str) -> Result<usize, Unanswered> {
+        self.patience.ask(|| self.asked.drop_drafts(tag))
+    }
+
     fn actions_url(&self) -> String {
         self.asked.actions_url()
     }

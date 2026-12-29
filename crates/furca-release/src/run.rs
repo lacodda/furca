@@ -16,6 +16,11 @@
 //! green; nothing pushed is ever rewritten and a tag is never moved; the
 //! changelog gets one new section and keeps the rest; the number is the
 //! one the plan proved free.
+//!
+//! A release goes out from the commit that was pushed, whatever has been
+//! committed on top of it since (ADR 0029): only a red CI, which a new commit
+//! mends, moves it on. A tag that stands already - a CI that releases in one
+//! pass sets it itself - is taken from the remote, not made a second time.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -37,7 +42,11 @@ use crate::plan::{Bumps, Release, Sources, Status};
 use crate::record::{Record, Shipped};
 use crate::registry::Registries;
 use crate::verify::{Shops, Web, first_publish};
-use crate::version;
+use crate::{version, workflow};
+
+mod abandon;
+
+pub use abandon::Abandoned;
 
 /// The checkpoint, inside the repository's `.git`: never committed, kept
 /// between runs, one per repository.
@@ -1116,13 +1125,7 @@ impl Release {
     ) -> Result<(), Error> {
         // By the remote's name, not through the branch checked out now: once
         // the tag is out a resume may be made from any branch.
-        let url = self
-            .repo
-            .remotes()?
-            .into_iter()
-            .find(|remote| remote.name == state.remote)
-            .and_then(|remote| remote.push_url.or(remote.url))
-            .unwrap_or_else(|| state.remote.clone());
+        let url = self.push_url(&state.remote)?;
         let Some(forge) = (runner.forge)(&url, self.config.ci.provider) else {
             report.mark(
                 "push",
@@ -1169,7 +1172,7 @@ impl Release {
         let forge = &Patient::new(forge.as_ref(), patience);
 
         if !runner.stepping(report, "push", |runner, report| {
-            self.push(runner, report, state)
+            self.push(runner, report, state, forge)
         })? {
             return Ok(());
         }
@@ -1179,7 +1182,7 @@ impl Release {
             return Ok(());
         }
         if !runner.stepping(report, "tag", |runner, report| {
-            self.tag(runner, report, state)
+            self.tag(runner, report, state, forge)
         })? {
             return Ok(());
         }
@@ -1220,6 +1223,17 @@ impl Release {
         Ok(())
     }
 
+    /// The address a push to `remote` goes to.
+    fn push_url(&self, remote: &str) -> Result<String, Error> {
+        Ok(self
+            .repo
+            .remotes()?
+            .into_iter()
+            .find(|r| r.name == remote)
+            .and_then(|r| r.push_url.or(r.url))
+            .unwrap_or_else(|| remote.to_owned()))
+    }
+
     /// Why a run cannot go to `remote`: there is no CI to wait for.
     fn no_forge(&self, remote: &str, url: &str) -> String {
         format!(
@@ -1228,7 +1242,67 @@ impl Release {
         )
     }
 
-    fn push(&self, runner: &Runner, report: &mut Report, state: &mut Checkpoint) -> Flow {
+    /// The commit the tag names on the release's remote, when the tag stands
+    /// there and the release commit is in it. One on another commit is none of
+    /// this release's.
+    fn standing_tag(
+        &self,
+        runner: &Runner,
+        step: &'static str,
+        state: &Checkpoint,
+        commit: &str,
+    ) -> Result<Option<String>, Error> {
+        let name = format!("refs/tags/{}", state.tag);
+        let target =
+            runner.over_the_network(step, || self.repo.git().remote_ref(&state.remote, &name))?;
+        let Some(target) = target else {
+            return Ok(None);
+        };
+        let ours = self.holds(runner, step, state, &name, &target, commit)?;
+        Ok(ours.then_some(target))
+    }
+
+    /// Whether `target`, which `name` names on the release's remote, has
+    /// `commit` in its history. What this clone has not seen is fetched.
+    fn holds(
+        &self,
+        runner: &Runner,
+        step: &'static str,
+        state: &Checkpoint,
+        name: &str,
+        target: &str,
+        commit: &str,
+    ) -> Result<bool, Error> {
+        if self.repo.commit(target).is_err() {
+            runner.over_the_network(step, || self.repo.git().fetch_refs(&state.remote, &[name]))?;
+        }
+        Ok(self.repo.is_ancestor(commit, target)?)
+    }
+
+    /// Whether CI has nothing good to say of the commit `pushed`: its run
+    /// failed, was cancelled by a person or a newer push, or never was. Such a
+    /// commit is mended by a new one. A run still going, passed or left
+    /// without a machine is the release's.
+    fn needs_a_new_commit(
+        &self,
+        state: &Checkpoint,
+        forge: &dyn Forge,
+        pushed: &str,
+    ) -> Result<bool, Error> {
+        let ours = forge.runs(pushed)?.into_iter().find(|run| {
+            run.workflow == self.config.ci.workflow
+                && run.reference.as_deref() == Some(state.branch.as_str())
+        });
+        Ok(ours.is_none_or(|run| run.state.red()))
+    }
+
+    fn push(
+        &self,
+        runner: &Runner,
+        report: &mut Report,
+        state: &mut Checkpoint,
+        forge: &dyn Forge,
+    ) -> Flow {
         let Some(commit) = state.commit.clone() else {
             return Ok(false);
         };
@@ -1244,9 +1318,47 @@ impl Release {
             );
             return Ok(true);
         }
+        // Before the first push there is no tag to look for: the plan has
+        // proved the number free.
+        if state.pushed.is_some()
+            && let Some(target) = self.standing_tag(runner, "push", state, &commit)?
+        {
+            report.mark(
+                "push",
+                StepStatus::Skipped,
+                format!(
+                    "{} stands on {} at {} already",
+                    state.tag,
+                    short(&target),
+                    state.remote
+                ),
+                Vec::new(),
+            );
+            state.pushed = Some(target);
+            save(&self.checkpoint_path(), state)?;
+            return Ok(true);
+        }
         let Some(head) = self.repo.head()?.commit else {
             return Ok(false);
         };
+        if let Some(pushed) = state.pushed.clone()
+            && !self.needs_a_new_commit(state, forge, &pushed)?
+        {
+            let since = (pushed != head)
+                .then(|| "what has been committed since is the next release's".to_owned());
+            report.mark(
+                "push",
+                StepStatus::Skipped,
+                format!(
+                    "{} has {} already: {} goes out from it",
+                    state.remote,
+                    short(&pushed),
+                    state.tag
+                ),
+                since.into_iter().collect(),
+            );
+            return Ok(true);
+        }
         if !self.repo.is_ancestor(&commit, &head)? {
             report.mark(
                 "push",
@@ -1273,6 +1385,21 @@ impl Release {
             if let Some(tip) = &tip
                 && !self.repo.is_ancestor(tip, &head).unwrap_or(false)
             {
+                // The run was killed between its push and the word that it had
+                // pushed, and somebody has pushed on top since.
+                if state.pushed.is_none()
+                    && self.holds(runner, "push", state, &state.merge, tip, &commit)?
+                {
+                    report.mark(
+                        "push",
+                        StepStatus::Skipped,
+                        format!("{} has {} already", state.remote, short(&commit)),
+                        Vec::new(),
+                    );
+                    state.pushed = Some(commit);
+                    save(&self.checkpoint_path(), state)?;
+                    return Ok(true);
+                }
                 report.mark(
                     "push",
                     StepStatus::Stopped,
@@ -1362,9 +1489,16 @@ impl Release {
             }
             Waited::Red { .. } => {
                 let mut details = lines;
-                details.push(
-                    "the release commit is pushed and nothing is tagged: fix it with a new commit, then `furca release resume`".to_owned(),
-                );
+                let commit = state.commit.clone().unwrap_or_else(|| pushed.clone());
+                details.push(match self.standing_tag(runner, "ci", state, &commit)? {
+                    // A CI that releases in one pass can fail past its tag.
+                    Some(_) => format!(
+                        "{} stands on it: `furca checks {} --rerun` starts what failed again, then `furca release resume`; `furca release abandon` gives the release up",
+                        state.tag,
+                        short(&pushed)
+                    ),
+                    None => "the release commit is pushed and nothing is tagged: fix it with a new commit, then `furca release resume`".to_owned(),
+                });
                 report.mark(
                     "ci",
                     StepStatus::Stopped,
@@ -1421,7 +1555,13 @@ impl Release {
         }
     }
 
-    fn tag(&self, runner: &Runner, report: &mut Report, state: &mut Checkpoint) -> Flow {
+    fn tag(
+        &self,
+        runner: &Runner,
+        report: &mut Report,
+        state: &mut Checkpoint,
+        forge: &dyn Forge,
+    ) -> Flow {
         let Some(green) = state.green.clone() else {
             return Ok(false);
         };
@@ -1436,10 +1576,49 @@ impl Release {
             return Ok(true);
         }
 
+        let name = format!("refs/tags/{tag}");
+        let mut remote =
+            runner.over_the_network("tag", || self.repo.git().remote_ref(&state.remote, &name))?;
+        let one_pass = self.releases_in_one_pass();
+        let mut green = green;
+        // Two commits of one number can be in CI at once - the release commit
+        // and a fix pushed on top of it - and whichever is green first goes
+        // out. The tag is on a green commit either way.
+        if one_pass
+            && let Some(target) = remote.clone().filter(|target| *target != green)
+            && let commit = state.commit.clone().unwrap_or_else(|| green.clone())
+            && self.holds(runner, "tag", state, &name, &target, &commit)?
+        {
+            state.pushed = Some(target.clone());
+            state.green = Some(target.clone());
+            green = target;
+        }
+        if remote.is_none() && one_pass {
+            report.mark(
+                "tag",
+                StepStatus::Stopped,
+                format!(
+                    "{} passed on {} and set no {tag}: it did not take the commit for a release",
+                    self.config.ci.workflow,
+                    short(&green)
+                ),
+                vec![format!(
+                    "its log at {} says why; `furca release due` says what it was asked",
+                    forge.actions_url()
+                )],
+            );
+            return Ok(false);
+        }
+
         // A tag cannot create a package its registry has never seen: the
         // first publish is by hand, from this very commit, before the tag.
         let mut first = Vec::new();
-        for package in &self.config.package {
+        for package in self
+            .config
+            .package
+            .iter()
+            .filter(|_| remote.as_ref() != Some(&green))
+        {
             match runner.registries.versions(package.registry, &package.name) {
                 Ok(Some(_)) => {}
                 Ok(None) => first.push(format!(
@@ -1473,7 +1652,6 @@ impl Release {
             return Ok(false);
         }
 
-        let name = format!("refs/tags/{tag}");
         let local = self
             .repo
             .refs()?
@@ -1481,8 +1659,6 @@ impl Release {
             .into_iter()
             .find(|t| t.name == tag)
             .map(|t| t.target);
-        let remote =
-            runner.over_the_network("tag", || self.repo.git().remote_ref(&state.remote, &name))?;
         for (place, target) in [("here", &local), (state.remote.as_str(), &remote)] {
             if let Some(target) = target
                 && target != &green
@@ -1500,22 +1676,51 @@ impl Release {
                 return Ok(false);
             }
         }
-        if local.is_none() {
-            self.repo.git().tag(&tag, &green, Some(&tag))?;
+        // One tag, not two of a name: a tag made here beside the one the
+        // remote has is another object, and `git fetch --tags` then refuses.
+        let taken = remote.is_some();
+        match (&local, &remote) {
+            (None, Some(_)) => {
+                let refspec = format!("{name}:{name}");
+                runner.over_the_network("tag", || {
+                    self.repo.git().fetch_refs(&state.remote, &[&refspec])
+                })?;
+            }
+            (None, None) => self.repo.git().tag(&tag, &green, Some(&tag))?,
+            (Some(_), _) => {}
         }
         if remote.is_none() {
             runner.over_the_network("tag", || self.repo.git().push(&state.remote, &[&name]))?;
+            remote = Some(green.clone());
         }
-        state.tagged = Some(green.clone());
+        state.tagged = remote;
         save(&self.checkpoint_path(), state)?;
         runner.say("tag", &format!("{tag} on {}", short(&green)));
         report.mark(
             "tag",
             StepStatus::Done,
-            format!("{tag} on {}, pushed to {}", short(&green), state.remote),
+            if taken {
+                format!(
+                    "{tag} on {}, as it stands at {}",
+                    short(&green),
+                    state.remote
+                )
+            } else {
+                format!("{tag} on {}, pushed to {}", short(&green), state.remote)
+            },
             Vec::new(),
         );
         Ok(true)
+    }
+
+    /// Whether the CI of `release.toml` sets the tag and puts the page out
+    /// itself.
+    pub(crate) fn releases_in_one_pass(&self) -> bool {
+        let path = self
+            .root
+            .join(self.config.ci.provider.workflow_dir())
+            .join(&self.config.ci.workflow);
+        std::fs::read_to_string(path).is_ok_and(|text| workflow::sets_the_tag(&text))
     }
 
     /// Takes the branch, as far as the tag, and the tag to the mirrors

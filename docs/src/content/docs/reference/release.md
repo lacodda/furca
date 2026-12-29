@@ -7,6 +7,7 @@ description: Plan, run, resume and verify a release from release.toml - the numb
 furca release plan   [-C PATH] [--json]
 furca release run    [-C PATH] [--json]
 furca release resume [-C PATH] [--json]
+furca release abandon [-C PATH] [--json]
 furca release verify [TAG] [--install] [-C PATH] [--json]
 ```
 
@@ -17,7 +18,7 @@ nothing: no file, no tag, no commit.
 `run` makes the same plan and carries it out - bump, changelog, gate, commit,
 push, CI, tag, mirrors, publish, verify, install, deploy, notes, record - and
 stops at the first step that is not green. `resume` carries on a run that stopped after
-its commit. See [Run](#run) below.
+its commit, and `abandon` gives up one that cannot be carried on. See [Run](#run) below.
 
 `verify` checks the shop windows of a release that went out - its page and
 files, the registries, the links - for any tag. See [Verify](#verify).
@@ -101,7 +102,7 @@ followed: the release takes the next free number.
 | `number` | The number is taken, skips one, or is too small for the commits. |
 | `commits` | Nothing has been committed since the last release. Commits outside the convention are a warning. |
 | `stack` | The last `chore(deps)` or `build(deps)` commit is seven days old or more: the stack is updated before a new version, at most once a week. With none in the history the first commit stands in for it - a project is born on the stack of its day - until that too is a week old. |
-| `manifests` | The files in `manifests` disagree, or say neither the last release nor the next. A Cargo workspace brings in its members and the `version` of every path dependency between them - but not a member that keeps [a version of its own](#a-member-with-a-version-of-its-own). A package's manifest must be among the files the bump rewrites, name the package as `release.toml` does and allow publishing. |
+| `manifests` | The files in `manifests` disagree, or say neither the last release nor the next. A Cargo workspace brings in its members and the `version` of every path dependency between them - but not a member that keeps [a version of its own](#a-member-with-a-version-of-its-own). Among the JSON manifests an exact version of one of them in another's dependencies is the same number and moves with it; a range or an alias stays. A package's manifest must be among the files the bump rewrites, name the package as `release.toml` does and allow publishing. |
 | `readme` | There is no `README.md` at the root, a published package's directory keeps a README of its own, a crate's `readme` is not the root one, or a link in it is relative (it breaks on crates.io and npm). |
 | `descriptions` | A package has no description, or a wrapper describes the product in other words than the package it wraps. |
 | `texts` | A text names a stale version of the product - see below. |
@@ -230,12 +231,12 @@ standard output at the end. Lists are shortened here.
 | --- | --- | --- |
 | `plan` | Makes the plan. The branch must follow a remote whose CI furca can read, the working tree must be clean, and the remote must have nothing the branch lacks. | A check fails. |
 | `bump` | Rewrites every place in `steps.bump` and nothing else, keeping each file's formatting: comments, key order, line endings. A Cargo workspace's tracked `Cargo.lock` is bumped with it, so a build does not change it later. A held tag trigger is put back. Then runs `bump.after` from the root, as the gate runs its commands, and takes the tracked files they changed into the release's edits: they go into the release commit, or back with the rest. | A file no longer says what the plan saw, or a command after the bump fails or makes a file git does not track. |
-| `changelog` | Renders the release's section with [git-cliff](https://git-cliff.org/) from the repository's `cliff.toml` (git-cliff's default without one) and puts it under the changelog's header. Everything already in the file stays byte for byte. | - |
+| `changelog` | Renders the release's section with [git-cliff](https://git-cliff.org/) from the repository's `cliff.toml` (git-cliff's default without one); a type of commit the configuration says nothing of gets a heading with a name, `Style` and not `style`. Puts it under the changelog's header. Everything already in the file stays byte for byte. | - |
 | `gate` | Runs `gate.commands` one by one from the root, through `cmd /C` on Windows and `sh -c` elsewhere, their output on the terminal. | A command fails, or the gate changed a tracked file: a gate checks, it does not edit. |
 | `commit` | Commits the release's edits as `chore(release): vX.Y.Z` with your own `git`, hooks and all. | git refuses. |
-| `push` | Pushes the branch to its remote. | The remote moved on. |
+| `push` | Pushes the branch to its remote. | The remote moved on before the release commit was there. |
 | `ci` | Waits for `ci.workflow` on the pushed commit, as [checks --wait](/furca/reference/checks/#waiting) does: through a connection that breaks and a forge short of machines. | It fails - the job, the step and the lines of its log are in the answer - is skipped, never starts, is still running after two hours, or has had no machine six times. |
-| `tag` | Makes the annotated tag on the green commit and pushes it. Every package must already be in its registry: a tag cannot create one. | A package was never published, or the tag already names another commit, here or on the remote. |
+| `tag` | Makes the annotated tag on the green commit and pushes it. Every package must already be in its registry: a tag cannot create one. Where CI [releases in one pass](#a-ci-that-releases-in-one-pass) the tag stands by now, and is taken from the remote. | A package was never published, the tag already names another commit, here or on the remote, or a CI that sets the tag itself has set none. |
 | `mirrors` | Pushes the branch, as far as the tag, and the tag to each remote `project.mirrors` names. Skipped without one, or in a clone that has none of them. | Never: the release is out, and a mirror that is down or has moved on is said, with the command that pushes to it. |
 | `publish` | Waits for the workflows the tag starts, `ci.publish` among them, then for each registry to hold the version. A release with no packages waits for `ci.publish` all the same: it is what puts the release page out. | A workflow fails, or a registry still lacks the version ten minutes after. |
 | `verify` | Checks the shop windows of the tag, as [`verify`](#verify) does: the page and its files, the registries, the links. | Any of them fails. |
@@ -268,6 +269,21 @@ what is on the machine afterwards:
 On Windows the installer renames a running `furca.exe` aside before it copies
 the new one, so a furca can install its own release.
 
+### A CI that releases in one pass
+
+A release checked by one run and built by another waits twice. `ci.workflow`
+can do both: on a release commit it checks, builds, and once everything is
+green pushes the tag and puts the page out. furca sees such a workflow by what
+it may do and does - a job with `permissions: contents: write` that pushes to
+`refs/tags/` or calls `gh release create` - and then waits for it alone: the
+tag it finds on the remote is the release's, and is fetched rather than made
+here a second time.
+
+A tag pushed with the token a workflow is given starts no other workflow. What
+is to follow it, such as `ci.publish`, the CI starts by name:
+`gh workflow run publish.yml --ref "$TAG"`. The `trigger` check of the plan
+looks for that line.
+
 ### Stopping and resuming
 
 Before the release commit the steps are local, and a stop there is undone
@@ -297,8 +313,13 @@ step that stopped:
   a release page with every file of `[page] assets` beside it makes any other
   red workflow of the tag no matter. The run stops on a red one once all the
   same, so that it is seen.
-- **The next stage has begun.** Once the tag is out, commits made since are
-  not this release's: `resume` neither pushes them nor waits for their CI.
+- **Something was pushed on top.** The release goes out from the commit that
+  was pushed, whatever has been committed since, here or by somebody else:
+  `resume` neither pushes that nor waits for its CI. Only a commit CI failed
+  on, or never ran on, gives way to a newer one
+  ([ADR 0029](https://github.com/lacodda/furca/blob/main/docs/adr/0029-a-release-goes-out-from-the-commit-that-was-pushed.md)).
+- **It cannot go out at all.** What the tag starts fails, and only another
+  commit mends that. [Give it up](#giving-a-release-up).
 - **A shop window is out of order.** The tag is out and stays. Mend it - run
   the release workflow again for a missing file, fix the site for a dead
   link - then `resume`, which verifies again.
@@ -310,6 +331,30 @@ step that stopped:
 `run` refuses to start while a release is under way past its commit, and
 `resume` with nothing under way says so. Nothing pushed is ever rewritten and
 a tag is never moved.
+
+### Giving a release up
+
+```console
+$ furca release abandon
+app v1.6.0 is given up: the next run starts the release after it
+  v1.6.0 stays on 4c3ea3f: a tag is never moved, and its number is spent
+  the draft of its page is deleted, v1.6.0
+  the record has it
+```
+
+What is out stays out: the tag, a version a registry holds, a page that is
+public. The draft of a page goes, the record hears of it, and so that the next
+`run` can start, the checkpoint goes too. The next release has the next number
+and its changelog section lists what came after the one given up.
+
+Before the tag there is less to give up: the edits of a run stopped before its
+commit go back, and one stopped after it leaves its number free - the next
+`run` takes it again, from `HEAD`. A release that is out whole, with only a
+step after the publish to go, is refused: `resume` finishes it.
+
+With `--json` the answer is `{ "project", "tag", "given_up", "summary",
+"details" }`; the exit status is `0` when the release is given up and `1` when
+it is not, or none is under way.
 
 ### Report
 
@@ -459,7 +504,7 @@ reported at once; an unknown key is a problem, not something to ignore.
 | --- | --- |
 | `project.name` | The product's name: the word its own output prints before a version, and the name the record knows it by. |
 | `project.changelog` | The changelog the release adds a section to, under its header. |
-| `project.manifests` | Every file that carries the version: a `Cargo.toml` (a package, or a workspace root that brings in its members) or a JSON file with a top-level `"version"`. |
+| `project.manifests` | Every file that carries the version: a `Cargo.toml` (a package, or a workspace root that brings in its members) or a JSON file with a top-level `"version"`, whose exact pins on the other JSON files here move too. |
 | `project.as_written` | Files, or directories ending in `/`, whose versions are left as written. The changelog always is. |
 | `project.mirrors` | The other remotes the release goes to, by the names `git remote` gives them: the branch and the tag, once the tag is out. Names only - the addresses stay in each clone's own configuration, and a clone without such a remote pushes nothing there. |
 | `bump.after` | Shell commands run from the root once the new number is written and before the gate, in order: what only the new version can make, such as a fixture its own binary writes. The tracked files they change are committed with the bump. A file they make that git does not track stops the run - nothing would commit it - so commit it once by hand first. |
@@ -507,7 +552,7 @@ $ furca release plan --json
     "changelog": "CHANGELOG.md",
     "gate": ["cargo fmt --all --check"],
     "commit": "chore(release): v0.3.0",
-    "ci": { "provider": "github", "workflow": "ci.yml", "publish": "publish.yml" },
+    "ci": { "provider": "github", "workflow": "ci.yml", "one_pass": false, "publish": "publish.yml" },
     "tag": "v0.3.0",
     "mirrors": [],
     "publish": [
@@ -532,6 +577,7 @@ Lists are shortened here to one entry each.
 | `proposed.bump` | `patch`, `minor` or `major` from `released`; `null` for a first release. |
 | `stage` | The stage the record says is being built; `null` without a record. |
 | `changes` | Commits since the last release tag, newest first. `kind` is `null` for a message outside the convention. |
+| `steps.ci.one_pass` | The CI workflow sets the tag and puts the page out itself: see [A CI that releases in one pass](#a-ci-that-releases-in-one-pass). |
 | `checks[].name` | `number`, `commits`, `stack`, `manifests`, `readme`, `descriptions`, `texts`, `changelog`, `registries`, `remote`, `trigger`, `installers`, `record` - stable identifiers. |
 | `checks[].status` | `pass`, `warn`, `fail`, or `skip` for a source that was not asked. |
 | `steps.bump` | Every edit the bump makes: a manifest key, or a line of a text. |

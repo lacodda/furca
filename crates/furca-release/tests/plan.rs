@@ -221,6 +221,10 @@ impl Record for Aimed {
     fn shipped(&self, _name: &str, _root: &Path, _shipped: &Shipped) -> Result<(), String> {
         Err("a plan writes nothing".to_owned())
     }
+
+    fn given_up(&self, _name: &str, _root: &Path, _line: &str) -> Result<(), String> {
+        Err("a plan writes nothing".to_owned())
+    }
 }
 
 fn status(plan: &Plan, name: &str) -> Status {
@@ -473,6 +477,48 @@ fn manifests_that_disagree_stop_the_release() {
         plan.steps.bump.iter().all(|e| e.at.starts_with("line")),
         "no field is bumped while they disagree"
     );
+}
+
+#[test]
+fn a_package_that_pins_the_one_beside_it_moves_with_it() {
+    let repo = Repo::released();
+    repo.write(
+        "release.toml",
+        &RELEASE.replace(
+            "\"npm/package.json\"]",
+            "\"npm/package.json\", \"npm/create/package.json\"]",
+        ),
+    );
+    let create = |pin: &str| {
+        format!(
+            "{{\n  \"name\": \"create-demo\",\n  \"version\": \"0.2.0\",\n  \"dependencies\": {{ \"demo-cli\": \"{pin}\", \"left\": \"0.2.0\" }},\n  \"peerDependencies\": {{ \"demo-cli\": \"^0.2.0\" }}\n}}\n"
+        )
+    };
+    repo.write("npm/create/package.json", &create("0.2.0"));
+    repo.commit("feat: begin a project", NOW - DAY);
+    let plan = repo.plan(&Held::released(), None);
+    assert_eq!(
+        status(&plan, "manifests"),
+        Status::Pass,
+        "{:?}",
+        find(&plan, "manifests")
+    );
+    let moved: Vec<&str> = plan
+        .steps
+        .bump
+        .iter()
+        .filter(|edit| edit.path == "npm/create/package.json")
+        .map(|edit| edit.at.as_str())
+        .collect();
+    // Not the package that only happens to be at the same number, and not
+    // the range, which says something else.
+    assert_eq!(moved, ["version", "dependencies.demo-cli"]);
+
+    // A pin left behind is what the check is for.
+    repo.write("npm/create/package.json", &create("0.1.0"));
+    repo.commit("fix: pin", NOW - DAY);
+    let plan = repo.plan(&Held::released(), None);
+    assert_eq!(status(&plan, "manifests"), Status::Fail);
 }
 
 #[test]

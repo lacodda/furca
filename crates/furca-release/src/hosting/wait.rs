@@ -293,6 +293,9 @@ mod tests {
         fn set_notes(&self, _tag: &str, _notes: &str) -> Result<(), Unanswered> {
             Ok(())
         }
+        fn drop_drafts(&self, _tag: &str) -> Result<usize, Unanswered> {
+            Ok(0)
+        }
         fn actions_url(&self) -> String {
             String::new()
         }

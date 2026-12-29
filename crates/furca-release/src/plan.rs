@@ -175,6 +175,9 @@ pub struct Edit {
 pub struct CiStep {
     pub provider: Provider,
     pub workflow: String,
+    /// The workflow sets the tag and puts the release page out itself, once
+    /// everything in it is green.
+    pub one_pass: bool,
     pub publish: Option<String>,
 }
 
@@ -217,12 +220,17 @@ fn would(project: &str, proposed: Option<&Proposal>, steps: &Steps) -> Vec<Would
     if let Some(commit) = &steps.commit {
         run.push(("commit", commit.clone()));
     }
+    let one_pass = steps.ci.one_pass;
     run.push((
         "ci",
         format!(
-            "wait for {} on {}",
+            "wait for {} on {}{}",
             steps.ci.workflow,
-            steps.ci.provider.label()
+            steps.ci.provider.label(),
+            match &steps.tag {
+                Some(tag) if one_pass => format!(", which sets {tag} and puts its page out"),
+                _ => String::new(),
+            }
         ),
     ));
     if let Some(tag) = &steps.tag {
@@ -232,7 +240,14 @@ fn would(project: &str, proposed: Option<&Proposal>, steps: &Steps) -> Vec<Would
             .as_deref()
             .map(|w| format!(", which starts {w}"))
             .unwrap_or_default();
-        run.push(("tag", format!("{tag}{publish}")));
+        run.push((
+            "tag",
+            if one_pass {
+                format!("{tag}, as {} set it", steps.ci.workflow)
+            } else {
+                format!("{tag}{publish}")
+            },
+        ));
         for mirror in &steps.mirrors {
             run.push(("mirrors", format!("the branch and {tag} to {mirror}")));
         }
@@ -436,6 +451,7 @@ impl Release {
             ci: CiStep {
                 provider: config.ci.provider,
                 workflow: config.ci.workflow.clone(),
+                one_pass: self.releases_in_one_pass(),
                 publish: config.ci.publish.clone(),
             },
             tag: proposed.as_ref().map(|p| p.tag.clone()),
@@ -1105,6 +1121,36 @@ impl Release {
             source,
         })?;
         let tag = proposed.map_or_else(|| "v0.0.0".to_owned(), |p| p.tag.clone());
+        // A tag a workflow pushes with the token it is given starts no other
+        // workflow: GitHub's guard against runs that start each other. What is
+        // to follow such a tag has to be started by name.
+        if self.releases_in_one_pass() {
+            let ci = &self.config.ci.workflow;
+            let ci_path = self
+                .root
+                .join(self.config.ci.provider.workflow_dir())
+                .join(ci);
+            let started = std::fs::read_to_string(ci_path)
+                .is_ok_and(|ci| workflow::starts_by_name(&ci, publish));
+            let check = if started || workflow::follows_a_run(&text) {
+                check(
+                    "trigger",
+                    Status::Pass,
+                    format!("{ci} sets {tag} and starts {publish}"),
+                    Vec::new(),
+                )
+            } else {
+                check(
+                    "trigger",
+                    Status::Fail,
+                    format!("{ci} sets {tag} itself, and a tag set by a workflow starts no other"),
+                    vec![format!(
+                        "have it start {publish} once the release is out: `gh workflow run {publish} --ref {tag}`"
+                    )],
+                )
+            };
+            return Ok((check, None));
+        }
         let by_hand = format!("put `push: {}` under its `on:` by hand", workflow::PUT_BACK);
         let fail = |summary: String, details: Vec<String>| {
             Ok((check("trigger", Status::Fail, summary, details), None))

@@ -70,6 +70,10 @@ pub trait Record {
     /// Writes that `shipped` went out. `Err` says why nothing was written:
     /// no rigger here, a project the record does not keep at `root`.
     fn shipped(&self, name: &str, root: &Path, shipped: &Shipped) -> Result<(), String>;
+
+    /// Writes that a release was given up, in a line of its own. `Err` as in
+    /// [`Record::shipped`].
+    fn given_up(&self, name: &str, root: &Path, line: &str) -> Result<(), String>;
 }
 
 /// The record as rigger keeps it, asked through `rigger ... --json`.
@@ -119,6 +123,11 @@ impl Record for Rigger {
             args.push(shipped.text.as_str());
         }
         rigger(&args).map(drop)
+    }
+
+    fn given_up(&self, name: &str, root: &Path, line: &str) -> Result<(), String> {
+        self.here(name, root)?;
+        rigger(&["note", name, "--kind", "change", "--json", line]).map(drop)
     }
 }
 

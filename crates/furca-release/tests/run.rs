@@ -13,7 +13,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use furca_release::hosting::{Forge, Job, Pace, Page, Run, State};
 use furca_release::{
     CHECKPOINT, Local, Machine, Output, Provider, Reading, Record, Registries, Registry, Release,
-    Report, Runner, Shipped, StepStatus, TARGET, Told, Unanswered, Web,
+    Report, Runner, Shipped, Sources, StepStatus, TARGET, Told, Unanswered, Web,
 };
 use semver::Version;
 
@@ -381,6 +381,19 @@ struct World {
     log: RefCell<String>,
     /// How often CI was started again; once it is, it passes.
     reruns: Cell<u64>,
+    /// Commits CI has no word on: their runs never started.
+    unseen: RefCell<Vec<String>>,
+    /// Commits CI failed on, however it ends on the others.
+    failed: RefCell<Vec<String>>,
+    /// Where a CI that releases in one pass sets the tag once it is asked
+    /// about, and in which repository.
+    sets_tag: RefCell<Option<(PathBuf, String)>>,
+    /// The drafts of the release's page, and the lines the record was told of
+    /// releases given up.
+    drafts: Cell<usize>,
+    given_up: RefCell<Vec<String>>,
+    /// There is no page at all.
+    no_page: Cell<bool>,
 }
 
 /// What the line's release notes end with.
@@ -419,6 +432,12 @@ impl World {
             bad_jobs: RefCell::new(Vec::new()),
             log: RefCell::new(String::new()),
             reruns: Cell::new(0),
+            unseen: RefCell::new(Vec::new()),
+            failed: RefCell::new(Vec::new()),
+            sets_tag: RefCell::new(None),
+            drafts: Cell::new(0),
+            given_up: RefCell::new(Vec::new()),
+            no_page: Cell::new(false),
         })
     }
 
@@ -436,9 +455,20 @@ impl World {
 struct FakeForge(Rc<World>);
 
 impl Forge for FakeForge {
-    fn runs(&self, _sha: &str) -> Result<Vec<Run>, Unanswered> {
+    fn runs(&self, sha: &str) -> Result<Vec<Run>, Unanswered> {
         self.0.forge_asked.set(self.0.forge_asked.get() + 1);
         self.0.silence()?;
+        if self.0.unseen.borrow().iter().any(|unseen| unseen == sha) {
+            return Ok(Vec::new());
+        }
+        if let Some((origin, target)) = self.0.sets_tag.borrow_mut().take() {
+            let target = if target.is_empty() { sha } else { &target };
+            git(
+                &origin,
+                &["tag", "-a", "v0.3.0", "-m", "v0.3.0", target],
+                NOW,
+            );
+        }
         let run = |workflow: &str, reference: &str, state: State| Run {
             id: 1,
             attempt: 1 + self.0.reruns.get(),
@@ -456,7 +486,15 @@ impl Forge for FakeForge {
             held.push(self.0.publishes.clone());
         }
         Ok(vec![
-            run("ci.yml", "main", self.0.ci.get()),
+            run(
+                "ci.yml",
+                "main",
+                if self.0.failed.borrow().iter().any(|failed| failed == sha) {
+                    State::Failure
+                } else {
+                    self.0.ci.get()
+                },
+            ),
             run("publish.yml", "v0.3.0", self.0.publish.get()),
             run("release.yml", "v0.3.0", self.0.release.get()),
         ])
@@ -479,6 +517,9 @@ impl Forge for FakeForge {
 
     fn page(&self, tag: &str) -> Result<Option<Page>, Unanswered> {
         self.0.silence()?;
+        if self.0.no_page.get() {
+            return Ok(None);
+        }
         let lacks = self.0.page_lacks.borrow();
         let extra = self.0.extra_asset.borrow();
         let assets = [
@@ -516,6 +557,11 @@ impl Forge for FakeForge {
         }
         *self.0.notes.borrow_mut() = Some(notes.to_owned());
         Ok(())
+    }
+
+    fn drop_drafts(&self, tag: &str) -> Result<usize, Unanswered> {
+        assert_eq!(tag, "v0.3.0");
+        Ok(self.0.drafts.replace(0))
     }
 
     fn actions_url(&self) -> String {
@@ -627,6 +673,11 @@ impl Record for FakeRecord {
         self.0.shipped.borrow_mut().push(shipped.clone());
         Ok(())
     }
+
+    fn given_up(&self, _name: &str, _root: &Path, line: &str) -> Result<(), String> {
+        self.0.given_up.borrow_mut().push(line.to_owned());
+        Ok(())
+    }
 }
 
 enum Mode {
@@ -645,6 +696,25 @@ fn attempt(
     world: &Rc<World>,
     mode: Mode,
 ) -> Result<(Report, Vec<String>), furca_release::Error> {
+    with_runner(pair, world, |release, runner| match mode {
+        Mode::Run => release.run(runner),
+        Mode::Resume => release.resume(runner),
+    })
+}
+
+fn abandon(pair: &Pair, world: &Rc<World>) -> furca_release::Abandoned {
+    with_runner(pair, world, |release, runner| release.abandon(runner))
+        .expect("it answers")
+        .0
+}
+
+/// Does `act` on the release in `pair` against `world`; what it answered, and
+/// every line it said.
+fn with_runner<T>(
+    pair: &Pair,
+    world: &Rc<World>,
+    act: impl FnOnce(&Release, &Runner) -> Result<T, furca_release::Error>,
+) -> Result<(T, Vec<String>), furca_release::Error> {
     let release = Release::open(pair.work()).expect("release.toml reads");
     let registries = FakeRegistries(world.clone());
     let web = FakeWeb(world.clone());
@@ -678,11 +748,8 @@ fn attempt(
         sleep: &|_| {},
         tell: &tell,
     };
-    let report = match mode {
-        Mode::Run => release.run(&runner),
-        Mode::Resume => release.resume(&runner),
-    }?;
-    Ok((report, said.into_inner()))
+    let answer = act(&release, &runner)?;
+    Ok((answer, said.into_inner()))
 }
 
 fn status(report: &Report, step: &str) -> StepStatus {
@@ -1111,6 +1178,7 @@ fn a_red_ci_stops_before_the_tag_and_resume_carries_on() {
     assert!(again.stopped().expect("stopped").summary.contains("resume"));
 
     // The fix is a new commit; resume pushes it, waits, tags it.
+    world.failed.borrow_mut().push(release_commit.clone());
     pair.write("FIX.md", "fixed\n");
     pair.commit("fix: make CI green", NOW);
     world.ci.set(State::Success);
@@ -1175,7 +1243,7 @@ fn a_ci_that_had_no_machine_is_started_again_and_waited_for() {
     );
 }
 
-/// The connection breaks while CI is waited for: the release says so and goes
+/// The connection breaks on the way to a green CI: the release says so and goes
 /// on. One that does not come back in a quarter of an hour stops it, and a
 /// resume carries it on.
 #[test]
@@ -1196,7 +1264,7 @@ fn a_connection_that_breaks_does_not_end_a_release() {
     assert!(report.released, "{report:#?}\n{said:#?}");
     let heard = said
         .iter()
-        .filter(|line| line.starts_with("ci: the forge did not answer; asking again in"))
+        .filter(|line| line.contains(": the forge did not answer; asking again in"))
         .count();
     assert_eq!(heard, 3, "{said:#?}");
 
@@ -1435,6 +1503,254 @@ fn a_resume_after_the_tag_leaves_later_commits_alone() {
         released,
         "what came after is not pushed"
     );
+}
+
+/// A clone somebody else works in, to push from while a release is under way.
+fn colleague(pair: &Pair) -> PathBuf {
+    let dir = pair.dir.path().join("colleague");
+    let origin = pair.origin_path();
+    git(
+        pair.dir.path(),
+        &[
+            "clone",
+            "--quiet",
+            origin.to_str().expect("utf-8"),
+            dir.to_str().expect("utf-8"),
+        ],
+        NOW,
+    );
+    dir
+}
+
+/// CI of the release commit takes an hour, and work goes on: the release goes
+/// out from the commit it was made of, not from whatever is on top by then.
+#[test]
+fn a_release_goes_out_from_the_commit_that_was_pushed_whatever_came_after() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.ci.set(State::Pending);
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "ci", "{report:#?}");
+    let released = pair.head();
+
+    // Somebody pushes on top, and the next stage begins here.
+    let other = colleague(&pair);
+    git(
+        &other,
+        &[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "feat: elsewhere",
+        ],
+        NOW,
+    );
+    git(&other, &["push", "--quiet", "origin", "main"], NOW);
+    pair.write("NEXT.md", "the next stage\n");
+    pair.commit("feat: begin the next stage", NOW);
+
+    world.ci.set(State::Success);
+    let (report, said) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    assert_eq!(status(&report, "push"), StepStatus::Skipped);
+    assert_eq!(
+        pair.origin(&["rev-parse", "v0.3.0^{commit}"]),
+        released,
+        "the tag names the release commit"
+    );
+}
+
+/// A red CI is mended by a new commit, and so is one that never started.
+#[test]
+fn a_commit_ci_never_ran_on_gives_way_to_the_next() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.ci.set(State::Failure);
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "ci", "{report:#?}");
+    let first = pair.head();
+    world.ci.set(State::Success);
+    world.unseen.borrow_mut().push(first);
+    pair.commit("ci: cover the branch", NOW);
+    let (report, said) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    assert_eq!(pair.origin(&["rev-parse", "v0.3.0^{commit}"]), pair.head());
+}
+
+/// The run was killed between its push and the word that it had pushed, and
+/// somebody has pushed on top since.
+#[test]
+fn a_push_nobody_wrote_down_is_seen_on_the_remote() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.ci.set(State::Pending);
+    go(&pair, &world, Mode::Run);
+    let released = pair.head();
+    let text = std::fs::read_to_string(pair.checkpoint()).expect("a checkpoint");
+    let mut state: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    state["pushed"] = serde_json::Value::Null;
+    std::fs::write(pair.checkpoint(), state.to_string()).expect("write");
+    let other = colleague(&pair);
+    git(
+        &other,
+        &[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "feat: elsewhere",
+        ],
+        NOW,
+    );
+    git(&other, &["push", "--quiet", "origin", "main"], NOW);
+
+    world.ci.set(State::Success);
+    let (report, said) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    assert_eq!(pair.origin(&["rev-parse", "v0.3.0^{commit}"]), released);
+}
+
+/// A workflow that checks the release commit, tags it and puts the page out.
+const ONE_PASS: &str = "name: CI\non: push\njobs:\n  publish:\n    runs-on: x\n    permissions:\n      contents: write\n    steps:\n      - run: |\n          git push origin \"refs/tags/$TAG\"\n          gh workflow run publish.yml --ref \"$TAG\"\n";
+
+/// The tag CI set is the one tag there is: taken from the remote, not made
+/// here a second time, which `git fetch --tags` would then refuse to replace.
+#[test]
+fn a_tag_ci_set_itself_is_taken_from_the_remote() {
+    let pair = Pair::new(PASS);
+    pair.write(".github/workflows/ci.yml", ONE_PASS);
+    pair.commit("ci: release in one pass", NOW - DAY);
+    let world = World::new(&pair);
+    *world.sets_tag.borrow_mut() = Some((pair.origin_path(), String::new()));
+    let (report, said) = go(&pair, &world, Mode::Run);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    let tag = report.steps.iter().find(|s| s.name == "tag").expect("tag");
+    assert!(tag.summary.contains("as it stands at origin"), "{tag:#?}");
+    assert_eq!(
+        git(&pair.work(), &["rev-parse", "v0.3.0"], NOW),
+        pair.origin(&["rev-parse", "v0.3.0"]),
+        "one tag object, not two of a name"
+    );
+    assert_eq!(pair.origin(&["rev-parse", "v0.3.0^{commit}"]), pair.head());
+    git(&pair.work(), &["fetch", "--tags", "origin"], NOW);
+}
+
+/// Both the release commit and a fix pushed on top of it are in CI, and the
+/// fix was green first: it carries the number, and the run goes on from it.
+#[test]
+fn a_tag_ci_set_on_a_fix_of_the_release_is_the_release() {
+    let pair = Pair::new(PASS);
+    pair.write(".github/workflows/ci.yml", ONE_PASS);
+    pair.commit("ci: release in one pass", NOW - DAY);
+    let world = World::new(&pair);
+    world.ci.set(State::Pending);
+    go(&pair, &world, Mode::Run);
+    let other = colleague(&pair);
+    git(
+        &other,
+        &["commit", "--quiet", "--allow-empty", "-m", "fix: elsewhere"],
+        NOW,
+    );
+    git(&other, &["push", "--quiet", "origin", "main"], NOW);
+    let fixed = pair.origin(&["rev-parse", "main"]);
+
+    world.ci.set(State::Success);
+    *world.sets_tag.borrow_mut() = Some((pair.origin_path(), fixed.clone()));
+    let (report, said) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    assert_eq!(
+        git(&pair.work(), &["rev-parse", "v0.3.0^{commit}"], NOW),
+        fixed
+    );
+}
+
+#[test]
+fn a_ci_that_releases_and_set_no_tag_stops_the_run() {
+    let pair = Pair::new(PASS);
+    pair.write(".github/workflows/ci.yml", ONE_PASS);
+    pair.commit("ci: release in one pass", NOW - DAY);
+    let world = World::new(&pair);
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "tag", "{report:#?}");
+    let stop = report.stopped().expect("stopped");
+    assert!(stop.summary.contains("set no v0.3.0"), "{stop:#?}");
+    assert_eq!(pair.origin(&["tag", "--list", "v0.3.0"]), "");
+}
+
+/// The tag is out and its workflow cannot pass on it: the release is given up,
+/// the number is spent, and the next run starts the one after.
+#[test]
+fn a_release_that_cannot_go_out_is_given_up_and_the_next_begins() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.publish.set(State::Failure);
+    world.draft.set(true);
+    world.drafts.set(1);
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "publish", "{report:#?}");
+    let tagged = pair.head();
+
+    let abandoned = abandon(&pair, &world);
+    assert!(abandoned.given_up, "{abandoned:#?}");
+    assert_eq!(world.drafts.get(), 0, "the draft is gone");
+    assert_eq!(
+        pair.origin(&["rev-parse", "v0.3.0^{commit}"]),
+        tagged,
+        "the tag stays"
+    );
+    assert!(!pair.checkpoint().exists());
+    assert_eq!(world.given_up.borrow().len(), 1);
+
+    // Nothing more to give up, and the next release has the next number.
+    let again = abandon(&pair, &world);
+    assert!(!again.given_up, "{again:#?}");
+    pair.commit("fix: publish", NOW);
+    let plan = Release::open(pair.work())
+        .expect("opens")
+        .plan(&Sources {
+            registries: None,
+            record: None,
+            now: UNIX_EPOCH + Duration::from_secs(NOW),
+        })
+        .expect("a plan");
+    assert_eq!(plan.proposed.expect("a number").tag, "v0.3.1");
+}
+
+#[test]
+fn a_release_that_is_out_is_not_given_up() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.deploy_exit.set(1);
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "deploy", "{report:#?}");
+    let abandoned = abandon(&pair, &world);
+    assert!(!abandoned.given_up, "{abandoned:#?}");
+    assert!(abandoned.summary.contains("is out"), "{abandoned:#?}");
+    assert!(pair.checkpoint().exists(), "resume still finishes it");
+}
+
+#[test]
+fn a_release_given_up_before_its_tag_leaves_the_number_free() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.ci.set(State::Failure);
+    world.publish.set(State::Failure);
+    world.no_page.set(true);
+    go(&pair, &world, Mode::Run);
+    let abandoned = abandon(&pair, &world);
+    assert!(abandoned.given_up, "{abandoned:#?}");
+    assert!(
+        world.given_up.borrow().is_empty(),
+        "nothing happened that the record keeps"
+    );
+    pair.commit("fix: make CI green", NOW);
+    world.ci.set(State::Success);
+    world.publish.set(State::Success);
+    world.no_page.set(false);
+    let (report, said) = go(&pair, &world, Mode::Run);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    assert_eq!(report.tag.as_deref(), Some("v0.3.0"));
 }
 
 #[test]
