@@ -24,10 +24,13 @@ const PAUSE = 140
  * keys. */
 type Row = Entry & { keys?: string }
 
+/** Its rows are called `items` because the list asks for them by that name:
+ * under any other it takes each group for one row, and the arrows stop after as
+ * many rows as there are groups. */
 interface Group {
   id: string
   label: string
-  rows: Row[]
+  items: Row[]
 }
 
 /**
@@ -86,7 +89,7 @@ function Contents({ prompt }: { prompt: Prompt | null }) {
   const typed = query.trim()
   const groups: Group[] = []
   if (prompt !== null) {
-    groups.push({ id: prompt.id, label: '', rows: matching(typed, prompt.entries) })
+    groups.push({ id: prompt.id, label: '', items: matching(typed, prompt.entries) })
   } else {
     const runnable = commands.filter((command) => command.run !== undefined)
     // Unasked, the headings come in the table's order; asked, the best match
@@ -98,7 +101,7 @@ function Contents({ prompt }: { prompt: Prompt | null }) {
       groups.push({
         id: `commands:${group ?? ''}`,
         label: group ?? t('palette.actions'),
-        rows: listed.map((command) => ({
+        items: listed.map((command) => ({
           id: `command:${command.id}`,
           label: command.label,
           icon: command.icon,
@@ -110,10 +113,10 @@ function Contents({ prompt }: { prompt: Prompt | null }) {
     for (const source of sources) {
       const rows: Row[] = [...(source.find?.(typed) ?? [])]
       if (source.search && typed !== '' && found.query === typed) rows.push(...(found.by.get(source.id) ?? []))
-      groups.push({ id: `source:${source.id}`, label: source.label, rows })
+      groups.push({ id: `source:${source.id}`, label: source.label, items: rows })
     }
   }
-  const shown = groups.filter((group) => group.rows.length > 0)
+  const shown = groups.filter((group) => group.items.length > 0)
   const looking =
     prompt === null &&
     typed !== '' &&
@@ -157,14 +160,14 @@ function Contents({ prompt }: { prompt: Prompt | null }) {
         <CommandPaletteEmpty>{nothing}</CommandPaletteEmpty>
         <CommandPaletteList className="min-h-0 flex-1">
           {(group: Group) => (
-            <CommandPaletteGroup key={group.id} items={group.rows}>
+            <CommandPaletteGroup key={group.id} items={group.items}>
               {group.label !== '' && (
                 <CommandPaletteGroupLabel className="caption px-2 pt-2 pb-1">{group.label}</CommandPaletteGroupLabel>
               )}
               {/* Mapped by hand rather than through a second List: there is
                   one listbox per palette, and each row finds its place in the
                   walk by `value`. */}
-              {group.rows.map((row) => (
+              {group.items.map((row) => (
                 <CommandPaletteItem key={row.id} value={row}>
                   <CommandPaletteRow
                     icon={
