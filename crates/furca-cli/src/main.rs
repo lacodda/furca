@@ -449,7 +449,7 @@ enum BranchCommand {
         from: String,
         to: String,
     },
-    /// Delete a branch. One holding commits no other branch or tag has is refused unless --force.
+    /// Delete a branch here, and with --remote or --all-remotes there too. One holding commits no other branch or tag has is refused unless --force.
     Delete {
         #[command(flatten)]
         common: Common,
@@ -457,6 +457,12 @@ enum BranchCommand {
         /// Delete it even though commits only it holds go with it.
         #[arg(long)]
         force: bool,
+        /// Also delete the branch of this name on this remote.
+        #[arg(long, value_name = "NAME", conflicts_with = "all_remotes")]
+        remote: Option<String>,
+        /// Also delete the branch of this name on every remote that has it.
+        #[arg(long)]
+        all_remotes: bool,
     },
     /// Have a branch follow another, such as origin/main: what pull pulls and push pushes to.
     Follow {

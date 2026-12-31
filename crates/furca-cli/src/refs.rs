@@ -63,12 +63,15 @@ pub(crate) fn branch(command: Option<BranchCommand>, common: &Common) -> Result<
             common,
             name,
             force,
+            remote,
+            all_remotes,
         } => {
-            let deleted = open(&common.repo)?
-                .git()
-                .branch_delete(&name, force)
-                .map_err(|e| e.to_string())?;
-            return emit(common.json, &deleted, deleted_branch_text);
+            let from = match (remote, all_remotes) {
+                (Some(remote), _) => Some(Remotes::Named(remote)),
+                (None, true) => Some(Remotes::All),
+                (None, false) => None,
+            };
+            return delete_branch(&common, &name, force, from);
         }
         BranchCommand::Follow {
             common,
@@ -97,6 +100,114 @@ pub(crate) fn branch(command: Option<BranchCommand>, common: &Common) -> Result<
     }
     let branch = branch_named(&open(&common.repo)?, &name)?;
     emit(true, &branch, |_| String::new())
+}
+
+/// A branch that was deleted: the one here, as `--json` has always said it,
+/// and beside it the ones on remotes.
+#[derive(Serialize)]
+struct BranchDeleted {
+    /// The branch as it was here; nothing when only remotes had it.
+    #[serde(flatten)]
+    here: Option<Deleted>,
+    /// The branches deleted on remotes, each by its name here: `origin/topic`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    remotes: Vec<Deleted>,
+    /// Each remote it was not deleted on, and git's words for why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    failed: Vec<NotPushed>,
+}
+
+/// Deletes the branch `name` here, and on the remotes `from` names. The one
+/// here goes first: what keeps it - `HEAD`, another worktree - is found out
+/// before anything is gone from where others see it.
+fn delete_branch(
+    common: &Common,
+    name: &str,
+    force: bool,
+    from: Option<Remotes>,
+) -> Result<Answer, String> {
+    let repo = open(&common.repo)?;
+    let refs = repo.refs().map_err(|e| e.to_string())?;
+    let here = refs.branches.iter().any(|branch| branch.name == name);
+    let known = |full: &String| refs.remote_branches.iter().any(|each| each.name == *full);
+    let Some(from) = from else {
+        if !here && let Ok((remote, branch)) = repo.there(name) {
+            return Err(format!(
+                "{name} is a branch on {remote}: `furca branch delete {branch} --remote {remote}` deletes it there"
+            ));
+        }
+        let here = repo
+            .git()
+            .branch_delete(name, force)
+            .map_err(|e| e.to_string())?;
+        let deleted = BranchDeleted {
+            here: Some(here),
+            remotes: Vec::new(),
+            failed: Vec::new(),
+        };
+        return emit(common.json, &deleted, deleted_branch_text);
+    };
+
+    let mut there: Vec<(String, String)> = repo
+        .push_remotes(&from)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|remote| {
+            let full = format!("{remote}/{name}");
+            (remote, full)
+        })
+        .collect();
+    if from == Remotes::All {
+        there.retain(|(_, full)| known(full));
+        if there.is_empty() && !here {
+            return Err(format!(
+                "there is no branch {name} here, nor on any remote as last fetched"
+            ));
+        }
+    }
+    let names: Vec<&str> = there.iter().map(|(_, full)| full.as_str()).collect();
+    let lost = repo
+        .only_on_both(here.then_some(name), &names)
+        .map_err(|e| e.to_string())?;
+    if lost > 0 && !force {
+        let kept = furca_core::Error::Unmerged {
+            branch: name.to_owned(),
+            commits: lost,
+        };
+        return Err(kept.to_string());
+    }
+
+    // What goes with all of them has been counted: none is asked again alone.
+    let mut deleted = BranchDeleted {
+        here: None,
+        remotes: Vec::new(),
+        failed: Vec::new(),
+    };
+    if here {
+        let gone = repo
+            .git()
+            .branch_delete(name, true)
+            .map_err(|e| e.to_string())?;
+        deleted.here = Some(gone);
+    }
+    let mut ticker = Ticker::new("branch");
+    for (remote, full) in &there {
+        let done = repo
+            .git()
+            .remote_branch_delete(full, true, &mut |progress| ticker.hear(remote, progress));
+        ticker.clear();
+        match done {
+            Ok(gone) => deleted.remotes.push(gone),
+            Err(error) => {
+                say("branch", &format!("not deleted on {remote}"));
+                deleted
+                    .failed
+                    .push(not_pushed(remote, format!("refs/heads/{name}"), &error));
+            }
+        }
+    }
+    emit(common.json, &deleted, deleted_branch_text)?;
+    refused(&deleted.failed)
 }
 
 pub(crate) fn checkout(
@@ -186,7 +297,7 @@ pub(crate) fn tag(command: Option<TagCommand>, common: &Common) -> Result<Answer
                     Ok(gone) => remotes.push(gone),
                     Err(error) => {
                         say("tag", &format!("not taken away from {remote}"));
-                        failed.push(not_pushed(remote, &name, &error));
+                        failed.push(not_pushed(remote, format!("refs/tags/{name}"), &error));
                     }
                 }
             }
@@ -239,7 +350,9 @@ pub(crate) fn tag(command: Option<TagCommand>, common: &Common) -> Result<Answer
                     Ok(pushed) => answer.pushed.push(pushed),
                     Err(error) => {
                         say("tag", &format!("not to {remote}"));
-                        answer.failed.push(not_pushed(remote, &name, &error));
+                        answer
+                            .failed
+                            .push(not_pushed(remote, format!("refs/tags/{name}"), &error));
                     }
                 }
             }
@@ -258,10 +371,10 @@ fn refused(failed: &[NotPushed]) -> Result<Answer, String> {
     Err(format!("not done on {}", names.join(", ")))
 }
 
-fn not_pushed(remote: &str, tag: &str, error: &furca_core::Error) -> NotPushed {
+fn not_pushed(remote: &str, to: String, error: &furca_core::Error) -> NotPushed {
     NotPushed {
         remote: remote.to_owned(),
-        to: format!("refs/tags/{tag}"),
+        to,
         error: error.to_string(),
     }
 }
@@ -339,22 +452,41 @@ fn switched_text(switched: &Switched) -> String {
     }
 }
 
-fn deleted_branch_text(deleted: &Deleted) -> String {
-    let mut out = format!(
-        "Deleted {}, which was at {}",
-        deleted.name,
-        short(&deleted.target)
-    );
-    match deleted.lost {
-        0 => out.push('.'),
-        1 => out.push_str(
-            "; the 1 commit only it held went with it, and git's reflog keeps it a while.",
-        ),
-        lost => out.push_str(&format!(
-            "; the {lost} commits only it held went with it, and git's reflog keeps them a while."
-        )),
+fn deleted_branch_text(deleted: &BranchDeleted) -> String {
+    let gone = |deleted: &Deleted, after: [&str; 2]| {
+        let was = format!(
+            "Deleted {}, which was at {}",
+            deleted.name,
+            short(&deleted.target)
+        );
+        match deleted.lost {
+            0 => format!("{was}."),
+            1 => format!("{was}; the 1 commit only it held {}.", after[0]),
+            lost => format!("{was}; the {lost} commits only it held {}.", after[1]),
+        }
+    };
+    let mut out = Vec::new();
+    if let Some(here) = &deleted.here {
+        out.push(gone(
+            here,
+            [
+                "went with it, and git's reflog keeps it a while",
+                "went with it, and git's reflog keeps them a while",
+            ],
+        ));
     }
-    out
+    // git drops the reflog of a remote-tracking branch with the branch: the
+    // commit it was at is all there is to find them by.
+    for each in &deleted.remotes {
+        out.push(gone(each, ["is on no branch now", "are on no branch now"]));
+    }
+    for failed in &deleted.failed {
+        out.push(format!(
+            "Not deleted on {}: {}",
+            failed.remote, failed.error
+        ));
+    }
+    out.join("\n")
 }
 
 fn tag_deleted_text(deleted: &TagDeleted) -> String {

@@ -1041,6 +1041,92 @@ fn branches_are_made_checked_out_renamed_set_to_follow_and_deleted() {
 }
 
 #[test]
+fn a_branch_is_deleted_here_and_on_its_remotes_in_one_go() {
+    let dir = repo_with(&["first"]);
+    let path = dir.path();
+    let (origin, mirror) = (bare_repo(), bare_repo());
+    for (name, bare) in [("origin", &origin), ("mirror", &mirror)] {
+        let url = bare.path().to_str().expect("utf-8");
+        git(path, &["remote", "add", name, url]);
+        git(path, &["push", "--quiet", name, "main"]);
+    }
+    let pushed = |branch: &str| {
+        git(path, &["switch", "--quiet", "--create", branch, "main"]);
+        git(path, &["commit", "--quiet", "--allow-empty", "-m", branch]);
+        git(path, &["push", "--quiet", "origin", branch]);
+        git(path, &["push", "--quiet", "mirror", branch]);
+        let at = rev(path, "HEAD");
+        git(path, &["switch", "--quiet", "main"]);
+        at
+    };
+    let on = |bare: &tempfile::TempDir| stdout(&furca(bare.path(), &["branch"]));
+
+    // With the pushed one its commit goes too: said before anything has.
+    let at = pushed("topic");
+    let both = ["branch", "delete", "topic", "--remote", "origin"];
+    stdout(&furca(
+        path,
+        &["branch", "delete", "topic", "--remote", "mirror", "--force"],
+    ));
+    git(path, &["branch", "topic", &at]);
+    let error = refusal(&furca(path, &both));
+    assert!(error.contains("topic holds 1 commit"), "{error}");
+    assert!(on(&origin).contains("topic"), "nothing went");
+    let deleted = stdout(&furca(path, &[&both[..], &["--force"]].concat()));
+    let short = &at[..7];
+    assert_eq!(
+        deleted.trim(),
+        format!(
+            "Deleted topic, which was at {short}.\n\
+             Deleted origin/topic, which was at {short}; the 1 commit only it held is on no branch now."
+        )
+    );
+    assert!(!on(&origin).contains("topic"));
+
+    // The branch HEAD is on keeps the one on the remote as well.
+    pushed("busy");
+    git(path, &["switch", "--quiet", "busy"]);
+    let kept = refusal(&furca(
+        path,
+        &["branch", "delete", "busy", "--all-remotes", "--force"],
+    ));
+    assert!(kept.contains("checked out"), "{kept}");
+    assert!(on(&origin).contains("busy"));
+    git(path, &["switch", "--quiet", "main"]);
+    git(path, &["branch", "--delete", "--force", "busy"]);
+
+    // One only remotes have, named the way they are listed here.
+    let told = refusal(&furca(path, &["branch", "delete", "origin/busy"]));
+    assert!(
+        told.contains("furca branch delete busy --remote origin"),
+        "{told}"
+    );
+    let gone = json(&furca(
+        path,
+        &[
+            "branch",
+            "delete",
+            "busy",
+            "--all-remotes",
+            "--force",
+            "--json",
+        ],
+    ));
+    assert!(gone.get("name").is_none(), "there was none here: {gone}");
+    let names: Vec<&str> = gone["remotes"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(|each| each["name"].as_str())
+        .collect();
+    assert_eq!(names, ["mirror/busy", "origin/busy"]);
+    assert_eq!(gone["remotes"][0]["lost"], 0, "origin still had it");
+    assert_eq!(gone["remotes"][1]["lost"], 1);
+    let none = refusal(&furca(path, &["branch", "delete", "busy", "--all-remotes"]));
+    assert!(none.contains("nor on any remote"), "{none}");
+}
+
+#[test]
 fn a_remote_branch_is_checked_out_as_a_local_one_and_a_tag_only_on_no_branch() {
     let dir = repo_with(&["first"]);
     let path = dir.path();

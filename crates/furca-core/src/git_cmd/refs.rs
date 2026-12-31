@@ -15,7 +15,7 @@
 //! again to read its upstream as it is.
 
 use super::{Git, Hear};
-use crate::branch::{Checkout, Deleted, Switched};
+use crate::branch::{Checkout, Deleted, Switched, unknown_there};
 use crate::error::Error;
 use crate::remote::TagPushed;
 
@@ -101,6 +101,51 @@ impl Git<'_> {
         // is answered above with the history's own facts, so git is not asked
         // it again.
         self.run(&["branch", "--delete", "--force", "--", name])?;
+        Ok(Deleted {
+            name: name.to_owned(),
+            target,
+            lost,
+        })
+    }
+
+    /// Deletes the branch the remote-tracking branch `name` - such as
+    /// `origin/topic` - stands for, on its remote, telling `hear` how far it
+    /// has got; the remote-tracking branch goes with it, and a branch here
+    /// that follows it stays. Unless `force`, one that holds commits nothing
+    /// else here has is refused with [`Error::Unmerged`], saying how many.
+    ///
+    /// Only what the last fetch saw is deleted - a lease: a branch somebody
+    /// has pushed to since holds commits nobody here has counted.
+    pub fn remote_branch_delete(
+        &self,
+        name: &str,
+        force: bool,
+        hear: Hear<'_>,
+    ) -> Result<Deleted, Error> {
+        let (remote, branch) = self.repo.there(name)?;
+        let target = self
+            .repo
+            .ref_target(&format!("refs/remotes/{name}"))?
+            .ok_or_else(|| unknown_there(name))?;
+        let lost = self.repo.only_on_remote(name)?;
+        if lost > 0 && !force {
+            return Err(Error::Unmerged {
+                branch: name.to_owned(),
+                commits: lost,
+            });
+        }
+        let full = format!("refs/heads/{branch}");
+        let lease = format!("--force-with-lease={full}:{target}");
+        let args = ["push", "--progress", &lease, "--delete", &remote, &full];
+        self.reach(&args, Some(hear))
+            .map_err(|error| match error {
+                Error::Git { stderr, .. } if stderr.contains("(stale info)") => {
+                    Error::Remote(format!(
+                        "{branch} on {remote} is not where the last fetch saw it: fetch {remote}, and look again before deleting it"
+                    ))
+                }
+                error => error,
+            })?;
         Ok(Deleted {
             name: name.to_owned(),
             target,

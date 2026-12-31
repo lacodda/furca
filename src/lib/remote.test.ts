@@ -98,6 +98,10 @@ describe('summary of a checkout, a deletion and a tag', () => {
       key: 'refs.deletedBranch',
       values: { name: 'topic', at: '7f29a8e', count: 2 },
     })
+    expect(summary({ ok: true, doing: 'delete-branch', deleted: { ...deleted, name: 'origin/topic', lost: 0 } })).toEqual({
+      key: 'refs.deletedBranch',
+      values: { name: 'origin/topic', at: '7f29a8e', count: 0 },
+    })
   })
 
   it('tells a worktree made from one the branch was in already', () => {

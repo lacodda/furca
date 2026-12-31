@@ -212,6 +212,18 @@ export function deleteBranch(path: string, name: string, lost: number): Promise<
   )
 }
 
+/** Deletes the remote branch `name` on `remote`, where the window said it
+ * holds `lost` commits nothing else here has. */
+export function deleteRemoteBranch(path: string, remote: string, name: string, lost: number): Promise<Outcome> {
+  return go(
+    path,
+    'delete-branch',
+    (heard) =>
+      api.remoteBranchDelete(path, name, lost, heard).then((deleted): Outcome => ({ ok: true, doing: 'delete-branch', deleted })),
+    remote,
+  )
+}
+
 /** Has the branch `name` follow nothing. */
 export function unfollow(path: string, name: string): Promise<Outcome> {
   return go(path, 'unfollow', () => api.branchFollow(path, name, null).then((): Outcome => ({ ok: true, doing: 'unfollow', branch: name })))

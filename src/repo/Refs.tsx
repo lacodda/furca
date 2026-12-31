@@ -45,6 +45,7 @@ import {
   checkoutCommit,
   cherryPick,
   deleteBranch,
+  deleteRemoteBranch,
   deleteTag,
   mergeInto,
   pushTag,
@@ -80,6 +81,8 @@ export type Asking =
   | { kind: 'rename'; branch: string }
   | { kind: 'follow'; branch: Branch }
   | { kind: 'delete-branch'; branch: Branch }
+  /** `branch` is its name on `remote`. */
+  | { kind: 'delete-remote-branch'; remote: string; branch: string; target: string }
   | { kind: 'tag'; target: string; at: string }
   | { kind: 'delete-tag'; tag: string }
   | { kind: 'add-remote' }
@@ -124,11 +127,7 @@ export function RefDialogs({
       <FormDialog open={kind === 'follow'} onOpenChange={shut}>
         {asking?.kind === 'follow' && <FollowForm path={path} sidebar={sidebar} branch={asking.branch} onDone={onDone} />}
       </FormDialog>
-      <DeleteBranch
-        path={path}
-        branch={asking?.kind === 'delete-branch' ? asking.branch : null}
-        onOpenChange={shut}
-      />
+      <DeleteBranch path={path} sidebar={sidebar} doomed={doomedBy(asking)} onOpenChange={shut} />
       <FormDialog open={kind === 'tag'} onOpenChange={shut}>
         {asking?.kind === 'tag' && <TagForm path={path} asking={asking} remotes={remotes} onDone={onDone} />}
       </FormDialog>
@@ -436,25 +435,52 @@ function FollowForm({
   )
 }
 
-/** The question before a branch is deleted, with how many commits only it
- * holds: counted when the question opens, and said in the answer. */
+/** A branch the window asks about deleting: one here, or one on `remote`. */
+interface Doomed {
+  /** Its name as listed here: `topic`, or `origin/topic`. */
+  name: string
+  /** Its name where it is. */
+  branch: string
+  remote: string | null
+  target: string
+}
+
+function doomedBy(asking: Asking | null): Doomed | null {
+  if (asking?.kind === 'delete-branch') {
+    const { name, target } = asking.branch
+    return { name, branch: name, remote: null, target }
+  }
+  if (asking?.kind === 'delete-remote-branch') {
+    const { remote, branch, target } = asking
+    return { name: `${remote}/${branch}`, branch, remote, target }
+  }
+  return null
+}
+
+/** The question before a branch is deleted, here or on its remote, with how
+ * many commits only it holds: counted when the question opens, and said in
+ * the answer. */
 function DeleteBranch({
   path,
-  branch,
+  sidebar,
+  doomed,
   onOpenChange,
 }: {
   path: string
-  branch: Branch | null
+  sidebar: Sidebar
+  doomed: Doomed | null
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
   const [lost, setLost] = useState<{ name: string; count: number } | { name: string; failed: string } | null>(null)
-  const name = branch?.name ?? null
+  const name = doomed?.name ?? null
+  const remote = doomed?.remote ?? null
 
   useEffect(() => {
     if (name === null) return
     let current = true
-    api.branchLost(path, name).then(
+    const counted = remote === null ? api.branchLost(path, name) : api.remoteBranchLost(path, name)
+    counted.then(
       (count) => {
         if (current) setLost({ name, count })
       },
@@ -465,8 +491,9 @@ function DeleteBranch({
     return () => {
       current = false
     }
-  }, [path, name])
+  }, [path, name, remote])
 
+  const following = remote === null ? [] : sidebar.refs.branches.filter((each) => each.upstream?.name === name).map((each) => each.name)
   const known = lost !== null && lost.name === name ? lost : null
   const count = known !== null && 'count' in known ? known.count : null
   const body =
@@ -474,14 +501,24 @@ function DeleteBranch({
       ? t('refs.deleteCounting')
       : 'failed' in known
         ? known.failed
-        : t('refs.deleteBody', { count: known.count, at: branch ? short(branch.target) : '' })
+        : t(remote === null ? 'refs.deleteBody' : 'refs.deleteThereBody', {
+            count: known.count,
+            at: doomed ? short(doomed.target) : '',
+          })
 
   return (
-    <ConfirmDialog open={branch !== null} onOpenChange={onOpenChange}>
+    <ConfirmDialog open={doomed !== null} onOpenChange={onOpenChange}>
       <ConfirmDialogPopup size="md">
         <ConfirmDialogHeader>
-          <ConfirmDialogTitle className="break-words">{t('refs.deleteTitle', { name: name ?? '' })}</ConfirmDialogTitle>
-          <ConfirmDialogDescription>{body}</ConfirmDialogDescription>
+          <ConfirmDialogTitle className="break-words">
+            {remote === null
+              ? t('refs.deleteTitle', { name: name ?? '' })
+              : t('refs.deleteThereTitle', { name: doomed?.branch ?? '', remote })}
+          </ConfirmDialogTitle>
+          <ConfirmDialogDescription>
+            {body}
+            {following.length > 0 && ` ${t('refs.deleteThereFollowed', { names: following.join(', '), count: following.length })}`}
+          </ConfirmDialogDescription>
         </ConfirmDialogHeader>
         <ConfirmDialogActions>
           <ConfirmDialogClose render={<Button variant="ghost" />}>{t('changes.keep')}</ConfirmDialogClose>
@@ -492,7 +529,7 @@ function DeleteBranch({
             onClick={() => {
               if (name === null || count === null) return
               onOpenChange(false)
-              void deleteBranch(path, name, count)
+              void (remote === null ? deleteBranch(path, name, count) : deleteRemoteBranch(path, remote, name, count))
             }}
           >
             {t('refs.deleteConfirm')}

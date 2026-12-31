@@ -47,12 +47,14 @@ pub struct Switched {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Deleted {
-    /// Its short name, such as `topic` or `v1.0.0`.
+    /// Its short name, such as `topic` or `v1.0.0`; `origin/topic` for one
+    /// deleted on its remote.
     pub name: String,
     /// The commit it pointed at.
     pub target: String,
-    /// The commits only it held, which nothing names now. git keeps them in
-    /// its reflog for a while; `0` for a tag, or a branch merged elsewhere.
+    /// The commits only it held, which nothing names now. git keeps those of
+    /// a branch here in its reflog for a while; `0` for a tag, or a branch
+    /// merged elsewhere.
     pub lost: usize,
 }
 
@@ -129,11 +131,41 @@ impl Repository {
     /// and one merged into its upstream but nowhere else is lost to nobody
     /// either.
     pub fn only_on(&self, name: &str) -> Result<usize, Error> {
-        let full = full_branch(name)?;
-        let Some(tip) = self.peeled_commit(&format!("refs/heads/{name}"))? else {
-            return Err(Error::Ref(format!("there is no branch {name} here")));
-        };
-        self.only_from(tip, Some(full.as_ref()), None)
+        self.only_on_both(Some(name), &[])
+    }
+
+    /// How many commits only the remote-tracking branch `name` - such as
+    /// `origin/topic` - holds: what deleting it on its remote would leave that
+    /// nothing here reaches. What the remote has got since the last fetch is
+    /// not known here, and not counted.
+    pub fn only_on_remote(&self, name: &str) -> Result<usize, Error> {
+        self.only_on_both(None, &[name])
+    }
+
+    /// How many commits only the branch `here` and the remote-tracking
+    /// branches `there` hold between them: what deleting them all would leave
+    /// that nothing else reaches. A branch pushed and nowhere else holds none
+    /// alone, and with the pushed one its own.
+    pub fn only_on_both(&self, here: Option<&str>, there: &[&str]) -> Result<usize, Error> {
+        let mut tips = Vec::new();
+        let mut going = Vec::new();
+        if let Some(name) = here {
+            let full = full_branch(name)?;
+            let tip = self
+                .peeled_commit(&format!("refs/heads/{name}"))?
+                .ok_or_else(|| Error::Ref(format!("there is no branch {name} here")))?;
+            tips.push(tip);
+            going.push(full);
+        }
+        for name in there {
+            let full = format!("refs/remotes/{name}");
+            let tip = self
+                .peeled_commit(&full)?
+                .ok_or_else(|| unknown_there(name))?;
+            tips.push(tip);
+            going.push(gix::refs::FullName::try_from(full).map_err(|_| unknown_there(name))?);
+        }
+        self.only_from(tips, &going, None)
     }
 
     /// How many commits only a `HEAD` on no branch at `commit` holds - a
@@ -142,21 +174,27 @@ impl Repository {
     /// elsewhere, nor `kept`.
     pub(crate) fn only_at(&self, commit: &str, kept: Option<&str>) -> Result<usize, Error> {
         let tip = self.resolve(commit)?;
-        self.only_from(tip, None, kept.and_then(|kept| self.resolve(kept).ok()))
+        self.only_from(
+            vec![tip],
+            &[],
+            kept.and_then(|kept| self.resolve(kept).ok()),
+        )
     }
 
-    /// The commits `tip` reaches that no ref but `except` does, nor `HEAD`
-    /// unless it is what is asked about, nor `kept`.
+    /// The commits `tips` reach that no ref but those of `except` does, nor
+    /// `HEAD` unless it is what is asked about, nor `kept`. A symbolic ref to
+    /// one of `except` - `origin/HEAD` to `origin/main` - goes with it.
     fn only_from(
         &self,
-        tip: gix::ObjectId,
-        except: Option<&gix::refs::FullNameRef>,
+        tips: Vec<gix::ObjectId>,
+        except: &[gix::refs::FullName],
         kept: Option<gix::ObjectId>,
     ) -> Result<usize, Error> {
         let platform = self.inner.references().map_err(wrap(Error::References))?;
         let packed = self.packed_refs()?;
         let packed = packed.as_ref().map(|buffer| &***buffer);
         let mut others: Vec<gix::ObjectId> = kept.into_iter().collect();
+        let going = |name: &gix::refs::FullNameRef| except.iter().any(|each| each.as_ref() == name);
         let kinds = [
             platform.local_branches(),
             platform.remote_branches(),
@@ -165,7 +203,9 @@ impl Repository {
         for iter in kinds {
             for reference in iter.map_err(wrap(Error::References))? {
                 let mut reference = reference.map_err(wrap(Error::References))?;
-                if Some(reference.name()) == except {
+                let to_one_going =
+                    matches!(reference.target(), gix::refs::TargetRef::Symbolic(to) if going(to));
+                if going(reference.name()) || to_one_going {
                     continue;
                 }
                 if let Ok(id) = reference.peel_to_id_packed(packed)
@@ -176,14 +216,15 @@ impl Repository {
             }
         }
         let head = self.inner.head().map_err(wrap(Error::Head))?;
-        let asked_about = match except {
-            Some(branch) => head.referent_name() == Some(branch),
-            None => head.is_detached() && head.id().is_some_and(|id| id == tip),
+        let asked_about = if except.is_empty() {
+            head.is_detached() && head.id().is_some_and(|id| tips.contains(&id.detach()))
+        } else {
+            head.referent_name().is_some_and(going)
         };
         if !asked_about && let Some(id) = head.id() {
             others.push(id.detach());
         }
-        self.count(vec![tip], others)
+        self.count(tips, others)
     }
 
     /// Whether a new branch `name` made at `from` follows it: only when
@@ -215,6 +256,19 @@ impl Repository {
                 .map_or(remote_branch, |(_, rest)| rest)
                 .to_owned(),
         }
+    }
+
+    /// The remote a remote-tracking branch belongs to, and the name it has
+    /// there: `origin` and `feature/x` for `origin/feature/x`.
+    pub fn there(&self, remote_branch: &str) -> Result<(String, String), Error> {
+        let remote = crate::refs::remote_of(remote_branch, &self.remote_names())
+            .ok_or_else(|| unknown_there(remote_branch))?;
+        let branch = remote_branch[remote.len() + 1..].to_owned();
+        // What `origin/HEAD` names is a pointer kept here, not a branch there.
+        if branch.is_empty() || branch == "HEAD" {
+            return Err(unknown_there(remote_branch));
+        }
+        Ok((remote, branch))
     }
 
     /// Whether the reference `full` is here. A name no reference could have -
@@ -254,6 +308,14 @@ impl Repository {
             .find_header(id)
             .is_ok_and(|header| header.kind() == gix::object::Kind::Commit)
     }
+}
+
+/// There is no remote-tracking branch `name`: what a remote has is known here
+/// from the last fetch.
+pub(crate) fn unknown_there(name: &str) -> Error {
+    Error::Ref(format!(
+        "there is no remote branch {name} here: fetch, if the remote has it"
+    ))
 }
 
 /// The full name of the local branch `name`, or why it cannot be one.

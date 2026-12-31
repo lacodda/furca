@@ -366,6 +366,14 @@ function RowItems({
           <ContextMenuSeparator />
           {mergeItem(`refs/remotes/${row.name}`, row.name, branch.target)}
           {rebaseItem(`refs/remotes/${row.name}`, row.name, branch.target)}
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            tone="danger"
+            disabled={busy}
+            onClick={() => onAsk({ kind: 'delete-remote-branch', remote: row.remote, branch: local, target: branch.target })}
+          >
+            {t('refs.deleteThereMenu', { remote: row.remote })}
+          </ContextMenuItem>
         </>
       )
     }

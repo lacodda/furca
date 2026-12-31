@@ -491,6 +491,94 @@ fn tags_plain_and_annotated_are_made_pushed_and_taken_away_here_and_there() {
 }
 
 #[test]
+fn a_branch_on_a_remote_goes_only_as_the_last_fetch_saw_it() {
+    let place = Place::new();
+    git(&place.work(), &["checkout", "--quiet", "-b", "fix/typo"]);
+    let tip = place.commit("a.txt");
+    git(&place.work(), &["push", "--quiet", "-u", "origin", "HEAD"]);
+    git(&place.work(), &["checkout", "--quiet", "main"]);
+    let repo = place.open();
+
+    // The branch here has it all: nothing is lost with the one there.
+    assert_eq!(repo.only_on_remote("origin/fix/typo").expect("counts"), 0);
+    assert_eq!(
+        repo.only_on_both(Some("fix/typo"), &["origin/fix/typo"])
+            .expect("counts"),
+        1,
+        "and with both, the commit only they have"
+    );
+    let gone = repo
+        .git()
+        .remote_branch_delete("origin/fix/typo", false, &mut deaf())
+        .expect("deletes it there");
+    assert_eq!((gone.target, gone.lost), (tip.clone(), 0));
+    assert_eq!(place.origin(&["branch", "--list", "fix/*"]), "");
+    assert_eq!(place.rev("fix/typo"), tip, "the one here stays");
+    let again = place
+        .open()
+        .git()
+        .remote_branch_delete("origin/fix/typo", false, &mut deaf());
+    assert!(
+        matches!(&again, Err(Error::Ref(why)) if why.contains("fetch")),
+        "{again:?}"
+    );
+
+    // A colleague's, which nothing here has.
+    let theirs = place.colleague_pushes_branch("theirs");
+    git(&place.work(), &["fetch", "--quiet"]);
+    let refused = place
+        .open()
+        .git()
+        .remote_branch_delete("origin/theirs", false, &mut deaf());
+    assert!(
+        matches!(&refused, Err(Error::Unmerged { branch, commits: 1 }) if branch == "origin/theirs"),
+        "{refused:?}"
+    );
+    // They push once more, and nobody here has seen it.
+    std::fs::write(place.other().join("more.txt"), "more\n").expect("write");
+    git(&place.other(), &["add", "--all"]);
+    git(&place.other(), &["commit", "--quiet", "-m", "feat: more"]);
+    git(&place.other(), &["push", "--quiet", "origin", "theirs"]);
+    let moved = place
+        .open()
+        .git()
+        .remote_branch_delete("origin/theirs", true, &mut deaf());
+    assert!(
+        matches!(&moved, Err(Error::Remote(why)) if why.contains("fetch origin")),
+        "{moved:?}"
+    );
+    assert_ne!(place.origin(&["rev-parse", "theirs"]), theirs);
+
+    git(&place.work(), &["fetch", "--quiet"]);
+    let forced = place
+        .open()
+        .git()
+        .remote_branch_delete("origin/theirs", true, &mut deaf())
+        .expect("forced");
+    assert_eq!(forced.lost, 2);
+    assert_eq!(place.origin(&["branch", "--list", "theirs"]), "");
+}
+
+#[test]
+fn the_pointer_to_the_main_branch_does_not_keep_its_commits() {
+    let place = Place::new();
+    place.commit("pushed.txt");
+    git(&place.work(), &["push", "--quiet", "origin", "main"]);
+    git(&place.work(), &["remote", "set-head", "origin", "--auto"]);
+    git(
+        &place.work(),
+        &["checkout", "--quiet", "--detach", "main~1"],
+    );
+    git(&place.work(), &["branch", "--force", "main", "main~1"]);
+    let repo = place.open();
+    assert_eq!(repo.only_on_remote("origin/main").expect("counts"), 1);
+    let pointer = repo
+        .git()
+        .remote_branch_delete("origin/HEAD", true, &mut deaf());
+    assert!(matches!(pointer, Err(Error::Ref(_))), "{pointer:?}");
+}
+
+#[test]
 fn a_tag_goes_to_the_remote_the_branch_is_pushed_to_or_to_every_one() {
     let place = Place::new();
     git(

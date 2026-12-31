@@ -209,9 +209,11 @@ export function RepoCommands({ path, sidebar, chosen, onJump, onChanges }: RepoC
         ask({
           id: 'delete-branch',
           placeholder: t('palette.deleteBranch'),
-          entries: refEntries({}, (_, name) => {
-            const branch = refs?.branches.find((each) => each.name === name)
+          entries: refEntries({ remote: true }, (full, name, target) => {
+            const there = refs?.remote_branches.find((each) => `refs/remotes/${each.name}` === full)?.remote
+            const branch = refs?.branches.find((each) => `refs/heads/${each.name}` === full)
             if (branch) setAsking({ kind: 'delete-branch', branch })
+            else if (there) setAsking({ kind: 'delete-remote-branch', remote: there, branch: name.slice(there.length + 1), target })
           }),
         }),
       enabled: refs !== undefined && !busy,

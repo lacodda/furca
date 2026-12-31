@@ -129,6 +129,52 @@ pub async fn branch_delete(
     .await
 }
 
+/// How many commits only the remote-tracking branch `name` holds: what the
+/// window says before the branch is deleted on its remote.
+#[tauri::command]
+pub async fn remote_branch_lost(path: String, name: String) -> Result<usize, String> {
+    off_thread(move || {
+        Repository::at(&path)
+            .and_then(|repo| repo.only_on_remote(&name))
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Deletes the branch the remote-tracking branch `name` stands for on its
+/// remote, which the window said holds `lost` commits nothing else here has.
+/// One that holds more by now, or that the remote has moved since the last
+/// fetch, is refused.
+#[tauri::command]
+pub async fn remote_branch_delete(
+    app: AppHandle,
+    path: String,
+    name: String,
+    lost: usize,
+    heard: Channel<Reaching>,
+) -> Result<Deleted, String> {
+    reaching(&app, path, false, move |repo| {
+        let said = |e: furca_core::Error| e.to_string();
+        let (remote, _) = repo.there(&name).map_err(said)?;
+        let now = repo.only_on_remote(&name).map_err(said)?;
+        if now > lost {
+            return Err(said(furca_core::Error::Unmerged {
+                branch: name,
+                commits: now,
+            }));
+        }
+        repo.git()
+            .remote_branch_delete(&name, true, &mut |progress| {
+                let _ = heard.send(Reaching {
+                    remote: Some(remote.clone()),
+                    progress: progress.clone(),
+                });
+            })
+            .map_err(said)
+    })
+    .await
+}
+
 /// Has the branch `name` follow `upstream`, or nothing.
 #[tauri::command]
 pub async fn branch_follow(

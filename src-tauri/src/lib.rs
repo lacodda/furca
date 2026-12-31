@@ -218,6 +218,8 @@ pub fn run() {
             refs::branch_rename,
             refs::branch_lost,
             refs::branch_delete,
+            refs::remote_branch_lost,
+            refs::remote_branch_delete,
             refs::branch_follow,
             refs::tag_create,
             refs::tag_push,

@@ -456,7 +456,7 @@ branch - see [the keyboard](/furca/guides/the-keyboard/).
 | Over | In its menu |
 | --- | --- |
 | **A branch** | Check it out, here or in a worktree of its own - or open the worktree it is checked out in already; a new branch or a new tag on it; merge it into the current branch; rename it; have it follow a remote branch, or stop following one; delete it. |
-| **A remote branch** | Check it out as the local branch of its name - made to follow it when there is none, the one there when it follows it already - here or in a worktree of its own; a new branch from it; merge it into the current branch. |
+| **A remote branch** | Check it out as the local branch of its name - made to follow it when there is none, the one there when it follows it already - here or in a worktree of its own; a new branch from it; merge it into the current branch; delete it on its remote. |
 | **A tag** | Check it out on no branch; a new branch from it; merge it into the current branch; push it to a remote, or to every one; delete it. |
 | **A commit of the graph** | Check out a branch that is on it; check the commit out on no branch; a new branch or a new tag on it; merge it into the current branch; cherry-pick it onto the current branch; revert it. |
 | **Branches**, **Tags** | A new branch, or a new tag, on the commit `HEAD` is on. |
@@ -475,6 +475,12 @@ remote branch or tag has. The question says how many go with it and where it was
 and the foot of the window says it again once it is gone - which is what it takes to
 make it again. The branch `HEAD` is on cannot be deleted, nor one checked out in another
 worktree: the menu says which directory holds it.
+
+**Delete on origin…**, in the menu of a remote branch, deletes the branch there, for
+everyone who works with that remote. The question counts the same way, over what is
+here, and names the branch here that follows it, which stays. When somebody has
+pushed to the branch since your last fetch it is not deleted: the bar says to fetch
+and look again.
 
 A new tag with a message is an annotated tag: a push of its branch takes it along.
 Without one it is a bookmark that stays on this machine until it is pushed by name -

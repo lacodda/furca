@@ -167,6 +167,13 @@ export const api = {
   /** Deletes the branch `name`, which was said to hold `lost` commits nothing
    * else has; one that holds more by now is refused. */
   branchDelete: (path: string, name: string, lost: number) => invoke<Deleted>('branch_delete', { path, name, lost }),
+  /** How many commits only the remote branch `name` - `origin/topic` - holds,
+   * as last fetched. */
+  remoteBranchLost: (path: string, name: string) => invoke<number>('remote_branch_lost', { path, name }),
+  /** Deletes the remote branch `name` on its remote, on the same terms; one
+   * pushed to since the last fetch is refused as well. */
+  remoteBranchDelete: (path: string, name: string, lost: number, heard: Channel<Reaching>) =>
+    invoke<Deleted>('remote_branch_delete', { path, name, lost, heard }),
   /** Has the branch `name` follow `upstream`, or nothing for `null`. */
   branchFollow: (path: string, name: string, upstream: string | null) =>
     invoke<null>('branch_follow', { path, name, upstream }),
