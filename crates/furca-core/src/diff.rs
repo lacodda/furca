@@ -235,7 +235,8 @@ impl Repository {
     /// What the commit `revision` names changed against its first parent:
     /// every file, how it changed, what each side holds and how many lines
     /// moved. A root commit is compared with nothing, so all its files are
-    /// added. A stash entry holds its untracked files as well, added.
+    /// added; so is the last commit of a shallow clone, as git shows it. A
+    /// stash entry holds its untracked files as well, added.
     pub fn changes(&self, revision: &str) -> Result<Changes, Error> {
         let id = self.resolve(revision)?;
         let failed = |source: Source| Error::Changes {
@@ -243,7 +244,7 @@ impl Repository {
             source,
         };
         let commit = self.inner.find_commit(id).map_err(|e| failed(e.into()))?;
-        let parent = commit.parent_ids().next().map(|parent| parent.detach());
+        let parent = self.first_parent(id)?;
         let after = commit.tree().map_err(|e| failed(e.into()))?;
         let before = match parent {
             Some(parent) => Some(

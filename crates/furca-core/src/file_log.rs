@@ -135,12 +135,19 @@ impl Repository {
         }
     }
 
+    /// The first parent of the commit `id`, which its change is held to. A
+    /// parent that is not in the repository is the edge of a shallow clone:
+    /// the history begins there, as it does for git.
     pub(crate) fn first_parent(&self, id: gix::ObjectId) -> Result<Option<gix::ObjectId>, Error> {
         let commit = self.inner.find_commit(id).map_err(|e| Error::Commit {
             id: id.to_string(),
             source: e.into(),
         })?;
-        Ok(commit.parent_ids().next().map(|parent| parent.detach()))
+        Ok(commit
+            .parent_ids()
+            .next()
+            .map(|parent| parent.detach())
+            .filter(|parent| self.inner.has_object(parent)))
     }
 
     /// The path the file at `path` in `commit` was moved from, when

@@ -629,6 +629,50 @@ fn a_file_history_follows_the_file_through_its_renames() {
 }
 
 #[test]
+fn a_shallow_clone_begins_with_its_last_commit() {
+    let fixture = Fixture::new();
+    for text in ["one\n", "one\ntwo\n", "one\ntwo\nthree\n"] {
+        fixture.write("a.txt", text.as_bytes());
+        fixture.commit(text.lines().last().unwrap_or_default());
+    }
+    let clone = tempfile::tempdir().expect("temp dir");
+    let source = fixture.path().display().to_string().replace('\\', "/");
+    // `file:///C:/...` on Windows, `file:///tmp/...` elsewhere.
+    let url = format!("file:///{}", source.trim_start_matches('/'));
+    fixture.git(&[
+        "clone",
+        "--quiet",
+        "--depth",
+        "2",
+        &url,
+        clone.path().to_str().expect("utf-8"),
+    ]);
+    let repo = Repository::open(clone.path()).expect("open the clone");
+
+    let edge = repo.changes("HEAD~1").expect("reads the last commit there");
+    assert_eq!(file(&edge.files, "a.txt").status, FileStatus::Added);
+    let log = repo.file_log("HEAD", "a.txt", 10).expect("reads");
+    let statuses: Vec<_> = log.commits.iter().map(|each| each.change.status).collect();
+    assert_eq!(statuses, [FileStatus::Modified, FileStatus::Added]);
+    assert!(!log.truncated);
+    let blame = repo.blame("HEAD", "a.txt").expect("reads").expect("text");
+    let runs: Vec<_> = blame
+        .hunks
+        .iter()
+        .map(|hunk| (hunk.commit.as_str(), hunk.lines.count, &hunk.previous))
+        .collect();
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    assert_eq!(
+        runs,
+        [
+            (edge.commit.as_str(), 2, &None),
+            (head.as_str(), 1, &Some("a.txt".to_owned())),
+        ],
+        "what is older is laid to the edge, as git lays it"
+    );
+}
+
+#[test]
 fn a_repository_without_commits_has_no_file_history() {
     let fixture = Fixture::new();
     let repo = fixture.open();

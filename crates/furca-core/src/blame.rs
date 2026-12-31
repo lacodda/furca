@@ -5,8 +5,8 @@
 //! file at one commit, then at the commit before a change, as fast as it can
 //! be asked to.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use gix::bstr::ByteSlice;
 use serde::Serialize;
@@ -117,14 +117,43 @@ impl Repository {
             }));
         }
 
-        let options = gix::repository::blame_file::Options {
-            rewrites: self.rewrites().map_err(failed)?,
-            ..Default::default()
+        let rewrites = self.rewrites().map_err(failed)?;
+        let edge = self.inner.shallow_commits().map_err(|e| failed(e.into()))?;
+        let outcome = match edge {
+            None => {
+                let options = gix::repository::blame_file::Options {
+                    rewrites,
+                    ..Default::default()
+                };
+                self.inner
+                    .blame_file(path.as_bytes().as_bstr(), id, options)
+                    .map_err(|e| failed(e.into()))?
+            }
+            // gitoxide's blame asks for every parent a commit names, and a
+            // shallow clone lacks those past its edge.
+            Some(edge) => {
+                let objects = Cut {
+                    objects: &self.inner.objects,
+                    edge: edge.iter().copied().collect(),
+                };
+                let options = gix::blame::Options {
+                    diff_algorithm: self.inner.diff_algorithm().map_err(|e| failed(e.into()))?,
+                    ranges: Default::default(),
+                    since: None,
+                    rewrites,
+                    debug_track_path: false,
+                };
+                gix::blame::file(
+                    &objects,
+                    gix::blame::Start::Commit(id),
+                    None,
+                    &mut cache,
+                    path.as_bytes().as_bstr(),
+                    options,
+                )
+                .map_err(|e| failed(e.into()))?
+            }
         };
-        let outcome = self
-            .inner
-            .blame_file(path.as_bytes().as_bstr(), id, options)
-            .map_err(|e| failed(e.into()))?;
 
         let mut commits: HashMap<gix::ObjectId, Commit> = HashMap::new();
         // Where the file was before each commit, asked once per commit and
@@ -202,6 +231,49 @@ impl Repository {
             return Ok(Some(path.to_owned()));
         }
         self.renamed_from(parent, commit, path)
+    }
+}
+
+/// The objects of a shallow clone as git reads them: the commits at its edge
+/// have no parents, whatever they name.
+struct Cut<'a> {
+    objects: &'a gix::OdbHandle,
+    edge: HashSet<gix::ObjectId>,
+}
+
+impl gix::objs::Find for Cut<'_> {
+    fn try_find<'a>(
+        &self,
+        id: &gix::oid,
+        buffer: &'a mut Vec<u8>,
+    ) -> gix::error::Result<Option<gix::objs::Data<'a>>> {
+        if !self.edge.contains(id) {
+            return self.objects.try_find(id, buffer);
+        }
+        let mut whole = Vec::new();
+        let Some(commit) = self.objects.try_find(id, &mut whole)? else {
+            return Ok(None);
+        };
+        buffer.clear();
+        // The headers end at the first empty line; a line of the message may
+        // begin with the same word.
+        let mut headers = true;
+        for line in commit.data.lines_with_terminator() {
+            headers &= line != b"\n";
+            if !(headers && line.starts_with(b"parent ")) {
+                buffer.extend_from_slice(line);
+            }
+        }
+        Ok(Some(gix::objs::Data {
+            data: buffer,
+            ..commit
+        }))
+    }
+}
+
+impl gix::objs::FindHeader for Cut<'_> {
+    fn try_header(&self, id: &gix::oid) -> gix::error::Result<Option<gix::objs::Header>> {
+        self.objects.try_header(id)
     }
 }
 

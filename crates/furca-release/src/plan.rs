@@ -771,8 +771,11 @@ impl Release {
                 if commit.committer.seconds <= since {
                     break;
                 }
-                let Some(parent) = commit.parents.first() else {
-                    break;
+                // One with nothing before it began the file, or the clone: it
+                // moved nothing.
+                let (Some(parent), Some(_)) = (commit.parents.first(), &revision.change.before)
+                else {
+                    continue;
                 };
                 // The path it had there: a lockfile moves with its directory.
                 let here = &revision.change.path;
