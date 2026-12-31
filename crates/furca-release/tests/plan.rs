@@ -1329,6 +1329,62 @@ fn an_update_of_the_stack_may_be_a_build_commit() {
     assert_eq!(check.summary, "updated yesterday");
 }
 
+/// What moved the stack is said by the lockfiles, and not by the words of the
+/// commit: the update that clears an audit is a fix, and one crate patched
+/// moves the few that hang on it.
+#[test]
+fn an_update_of_the_stack_is_told_by_the_lockfiles() {
+    let lock = |moved: usize| {
+        let packages: String = (0..20)
+            .map(|n| {
+                let patch = usize::from(n < moved);
+                format!(
+                    "\n[[package]]\nname = \"dep-{n}\"\nversion = \"1.0.{patch}\"\nsource = \"registry+https://example.com/index\"\n"
+                )
+            })
+            .collect();
+        format!("version = 4\n{packages}")
+    };
+    let stack = |moved: &[(usize, &str, u64)]| {
+        let repo = Repo::released();
+        repo.write("tools/Cargo.lock", &lock(0));
+        repo.commit("feat: add a tool", NOW);
+        for (count, message, day) in moved {
+            repo.write("tools/Cargo.lock", &lock(*count));
+            repo.commit(message, NOW + day * DAY);
+        }
+        let plan = Release::open(repo.path())
+            .expect("the repository opens")
+            .plan(&Sources {
+                registries: Some(&Held::released()),
+                record: None,
+                now: UNIX_EPOCH + Duration::from_secs(NOW + 9 * DAY),
+            })
+            .expect("a plan");
+        find(&plan, "stack").clone()
+    };
+    let check = stack(&[(9, "fix(deps): take the patched tls", 8)]);
+    assert_eq!(check.status, Status::Fail, "{check:?}");
+    assert!(check.summary.contains("10 days"), "{check:?}");
+
+    let check = stack(&[
+        (10, "fix(deps): clear the audit", 7),
+        (11, "fix: keep the order", 8),
+    ]);
+    assert_eq!(check.status, Status::Pass, "{check:?}");
+    assert_eq!(check.summary, "updated 2 days ago");
+    assert!(
+        check.details[0].contains("fix(deps): clear the audit")
+            && check.details[0].ends_with(", 10 packages moved"),
+        "{check:?}"
+    );
+
+    // Ten that moved a week ago are as stale as any other update.
+    let check = stack(&[(20, "build: take the rest of the latest", 2)]);
+    assert_eq!(check.status, Status::Fail, "{check:?}");
+    assert!(check.summary.contains("7 days"), "{check:?}");
+}
+
 /// A crate with a life of its own in the product's workspace: its number is
 /// neither compared nor moved, nor is a dependency on it, nor its entry in
 /// the lockfile.

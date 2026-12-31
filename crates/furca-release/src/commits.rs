@@ -48,10 +48,11 @@ impl Change {
         self.kind.as_deref() == Some(kind)
     }
 
-    /// A dependency update: `chore(deps)` or `build(deps)`, breaking or not.
-    /// The convention has no one type for it, and both are what people and
-    /// tools write. A `fix(deps)` is a fix - one crate pinned or patched - and
-    /// says nothing of the rest of the stack.
+    /// A dependency update by its own word: `chore(deps)` or `build(deps)`,
+    /// breaking or not. The convention has no one type for it, and both are
+    /// what people and tools write. A `fix(deps)` is mostly one crate pinned
+    /// or patched, and says nothing of the rest of the stack; when it moved
+    /// the whole of it, the lockfile says so ([`crate::locks`]).
     pub fn updates_dependencies(&self) -> bool {
         (self.is("chore") || self.is("build")) && self.scope.as_deref() == Some("deps")
     }

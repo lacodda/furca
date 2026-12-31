@@ -35,6 +35,7 @@ mod due;
 mod error;
 pub mod hosting;
 mod install;
+mod locks;
 mod manifest;
 pub mod message;
 mod patience;

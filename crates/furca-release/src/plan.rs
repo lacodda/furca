@@ -2,11 +2,11 @@
 //! run will do. Nothing here changes the repository; the run (`run.rs`)
 //! makes a plan first and then does exactly what it says.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use furca_core::Repository;
+use furca_core::{Commit, Repository};
 use semver::Version;
 use serde::Serialize;
 
@@ -15,6 +15,7 @@ use crate::config::{Config, Post, Provider, Registry};
 use crate::error::Error;
 use crate::hosting::Place;
 use crate::install::{self, INSTALLERS};
+use crate::locks;
 use crate::manifest::{self, Field};
 use crate::record::{Reading, Record, Stage};
 use crate::registry::Registries;
@@ -26,6 +27,10 @@ use crate::workflow::{self, Starts};
 /// stack before a new version, at most once a week: an update older than
 /// this is due before the release.
 const FRESH_FOR_DAYS: i64 = 7;
+
+/// How many changes of one lockfile are looked at for an update that does not
+/// call itself one: a few versions' worth.
+const LOCK_CHANGES: usize = 100;
 
 /// What a plan may ask besides the repository itself. Each source is
 /// optional: a plan without one says what it did not ask.
@@ -688,16 +693,26 @@ impl Release {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         let mut oldest = None;
+        let mut said = None;
         for commit in self.repo.history(None)? {
             let commit = commit?;
             let change = Change::read(commit.id.clone(), commit.subject.clone(), &commit.subject);
-            if !change.updates_dependencies() {
-                oldest = Some(commit);
-                continue;
+            if change.updates_dependencies() {
+                said = Some(commit);
+                break;
             }
+            oldest = Some(commit);
+        }
+        let since = said.as_ref().map_or(i64::MIN, |c| c.committer.seconds);
+        let locked = self.locked_update(since)?;
+        let update = match locked {
+            Some((commit, moved)) => Some((commit, format!(", {moved} packages moved"))),
+            None => said.map(|commit| (commit, String::new())),
+        };
+        if let Some((commit, moved)) = update {
             let days = (now - commit.committer.seconds).max(0) / 86_400;
             let date = commit.committer.time.get(..10).unwrap_or_default();
-            let at = format!("{} {} on {date}", short(&commit.id), commit.subject);
+            let at = format!("{} {} on {date}{moved}", short(&commit.id), commit.subject);
             return Ok(if days >= FRESH_FOR_DAYS {
                 check(
                     "stack",
@@ -739,6 +754,44 @@ impl Release {
             "no `chore(deps)` commit in the history: the stack has never been updated".to_owned(),
             Vec::new(),
         ))
+    }
+
+    /// The newest commit after the moment `since` that moved enough packages
+    /// in the lockfiles to be an update of the stack, whatever it calls
+    /// itself, and how many it moved.
+    fn locked_update(&self, since: i64) -> Result<Option<(Commit, usize)>, Error> {
+        let mut commits: BTreeMap<String, (Commit, usize)> = BTreeMap::new();
+        for path in self.repo.tracked_paths()? {
+            if !locks::readable(&path) {
+                continue;
+            }
+            let log = self.repo.file_log("HEAD", &path, LOCK_CHANGES)?;
+            for revision in log.commits {
+                let commit = revision.commit;
+                if commit.committer.seconds <= since {
+                    break;
+                }
+                let Some(parent) = commit.parents.first() else {
+                    break;
+                };
+                // The path it had there: a lockfile moves with its directory.
+                let here = &revision.change.path;
+                let was = revision.change.from.as_deref().unwrap_or(here);
+                let (Some(before), Some(after)) = (
+                    self.repo.file_at(parent, was)?,
+                    self.repo.file_at(&commit.id, here)?,
+                ) else {
+                    continue;
+                };
+                let moved = locks::moved(here, &before, &after);
+                let id = commit.id.clone();
+                commits.entry(id).or_insert((commit, 0)).1 += moved;
+            }
+        }
+        Ok(commits
+            .into_values()
+            .filter(|(_, moved)| *moved >= locks::AN_UPDATE)
+            .max_by_key(|(commit, _)| commit.committer.seconds))
     }
 
     /// The manifests agree on one number and it is the last release or the
