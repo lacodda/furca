@@ -9,6 +9,7 @@
 use furca_core::{Blame, Details, FileChange, FileDiff, FileLog, Repository};
 
 use crate::commands::off_thread;
+use crate::measure;
 
 /// The commit `id` of the repository at `path`: who made it, the whole
 /// message and the files it changed against its first parent.
@@ -27,9 +28,12 @@ pub async fn details(path: String, id: String) -> Result<Details, String> {
 #[tauri::command]
 pub async fn file_diff(path: String, file: FileChange) -> Result<FileDiff, String> {
     off_thread(move || {
-        Repository::at(&path)
+        measure::mark("diff-command");
+        let read = Repository::at(&path)
             .and_then(|repo| repo.diff(&file))
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        measure::mark("diff-answered");
+        read
     })
     .await
 }

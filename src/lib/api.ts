@@ -258,9 +258,12 @@ export const api = {
   consoleLog: (path: string) => invoke<GitRun[]>('console_log', { path }),
   /** Tells a measurement the window reached `stage`; nothing otherwise. The
    * stages between the start and the first frame say where a slow start
-   * spent its time; the two diff stages time the first diff opened. */
-  measured: (stage: 'script' | 'state' | 'read' | 'first-frame' | 'settled' | 'diff-asked' | 'diff-shown') =>
-    invoke<null>('measured', { stage }),
+   * spent its time; the two diff stages time the first diff opened, with
+   * `steps` between them, each so many milliseconds ago. */
+  measured: (
+    stage: 'script' | 'state' | 'read' | 'first-frame' | 'settled' | 'diff-asked' | 'diff-shown',
+    steps: readonly (readonly [string, number])[] = [],
+  ) => invoke<null>('measured', { stage, steps }),
 }
 
 /** A command's failure as the window shows it: Tauri hands over the Rust

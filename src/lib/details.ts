@@ -106,7 +106,10 @@ export function useFileDiff(path: string, scope: string, file: FileChange | null
   return useLatest(file === null ? null : `${path}\n${scope}\n${file.path}`, diffs, () => {
     if (file === null) return Promise.reject(new Error('no file'))
     markAsked()
-    return api.fileDiff(path, file)
+    return api.fileDiff(path, file).then((read) => {
+      markStep('diff-read')
+      return read
+    })
   })
 }
 
@@ -139,6 +142,7 @@ ${file}`, blames, () => api.blame(path, revision ?? 'HEAD', file))
 /* The first diff the window opens is the one a measurement times, from the
  * moment it is asked for to the frame that shows it. */
 let first: 'none' | 'asked' | 'shown' = 'none'
+const steps: [string, number][] = []
 
 function markAsked() {
   if (first !== 'none') return
@@ -146,9 +150,19 @@ function markAsked() {
   void api.measured('diff-asked')
 }
 
+/** Notes a step on the way to the first diff. The steps are told with the
+ * last one: telling each as it comes would be work inside what is timed. */
+export function markStep(step: string) {
+  if (first === 'asked') steps.push([step, performance.now()])
+}
+
 /** Tells a measurement a diff is on the screen: the first one only. */
 export function markShown() {
   if (first !== 'asked') return
   first = 'shown'
-  void api.measured('diff-shown')
+  const now = performance.now()
+  void api.measured(
+    'diff-shown',
+    steps.map(([step, at]) => [step, now - at] as const),
+  )
 }

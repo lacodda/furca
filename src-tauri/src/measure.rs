@@ -33,27 +33,39 @@ pub fn start() {
 /// Writes `stage` with its time into the measurement's file, if this run is
 /// measured. Returns whether it was.
 pub fn mark(stage: &str) -> bool {
+    write(&[], stage)
+}
+
+/// Writes `steps`, each so many milliseconds ago, and then `stage`.
+fn write(steps: &[(String, f64)], stage: &str) -> bool {
     let Some(file) = std::env::var_os(FILE).map(PathBuf::from) else {
         return false;
     };
     let millis = STARTED
         .get()
-        .map_or(0, |started| started.elapsed().as_millis());
+        .map_or(0.0, |started| started.elapsed().as_secs_f64() * 1000.0);
     let _writing = WRITING.lock();
     // Written beside and renamed, so the benchmark never reads half a line.
     let mut text = std::fs::read_to_string(&file).unwrap_or_default();
-    text.push_str(&format!("{stage} {millis}\n"));
+    for (step, ago) in steps {
+        text.push_str(&format!("{step} {:.1}\n", millis - ago));
+    }
+    text.push_str(&format!("{stage} {millis:.1}\n"));
     let next = file.with_extension("next");
     std::fs::write(&next, text)
         .and_then(|()| std::fs::rename(&next, &file))
         .is_ok()
 }
 
-/// Records that the window reached `stage`, and closes it when the
-/// measurement asked to stop there.
+/// Records that the window reached `stage` through `steps`, each so many
+/// milliseconds ago, and closes it when the measurement asked to stop there.
 #[tauri::command]
-pub async fn measured(app: tauri::AppHandle, stage: String) -> Result<(), String> {
-    if mark(&stage) && std::env::var(EXIT).is_ok_and(|exit| exit == stage) {
+pub async fn measured(
+    app: tauri::AppHandle,
+    stage: String,
+    steps: Vec<(String, f64)>,
+) -> Result<(), String> {
+    if write(&steps, &stage) && std::env::var(EXIT).is_ok_and(|exit| exit == stage) {
         app.exit(0);
     }
     Ok(())

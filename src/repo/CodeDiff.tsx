@@ -19,6 +19,7 @@ import type { FileDiff } from '@/lib/generated/FileDiff'
 import type { Hunk } from '@/lib/generated/Hunk'
 import { hunkChanges, refine } from '@/lib/changes'
 import { bound } from '@/lib/keys'
+import { markStep } from '@/lib/details'
 import { changedLines, covered, cursorAt, keptOver, moved, toggled, toHunk, type Cursor, type Place } from '@/lib/line-cursor'
 import { isChanged, NO_PICKS, pickCount, setLines, type Picks, type Side } from '@/lib/picks'
 import { baseTheme, furcaHighlight, languageOf, styleNonce } from './editor'
@@ -495,6 +496,7 @@ export default function CodeDiff({
   useEffect(() => {
     const parent = host.current
     if (!parent) return
+    markStep('diff-drawing')
     const before = shown(diff.before)
     const after = shown(diff.after)
     const language = new Compartment()
@@ -609,6 +611,7 @@ export default function CodeDiff({
       keep = () => view.scrollSnapshot()
     }
     drawn.current = pickable ? editors : []
+    markStep('diff-drawn')
 
     // A language not loaded yet arrives after the text: the change is
     // readable at once, and coloured a moment later.
@@ -616,6 +619,7 @@ export default function CodeDiff({
     let frame = 0
     const told = () => {
       frame = requestAnimationFrame(() => {
+        markStep('diff-frame')
         frame = requestAnimationFrame(() => {
           if (current) shownRef.current?.()
         })

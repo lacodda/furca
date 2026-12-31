@@ -276,20 +276,7 @@ fn time_starts(data: &Path, repository: &Path) -> Vec<Vec<(String, f64)>> {
     let starts: Vec<Vec<(String, f64)>> = (0..RUNS)
         .map(|_| start_to(data, &marks, "first-frame", true).0)
         .collect();
-    // Every stage's median, in the order reached: which step grew is the
-    // first question a slower start raises.
-    let stages: Vec<String> = starts[0]
-        .iter()
-        .map(|(stage, _)| {
-            let mut times: Vec<f64> = starts
-                .iter()
-                .filter_map(|seen| seen.iter().find(|(name, _)| name == stage))
-                .map(|(_, ms)| *ms)
-                .collect();
-            format!("{stage} {:.0}", spread(&mut times).0)
-        })
-        .collect();
-    println!("  stages, median ms: {}", stages.join(", "));
+    println!("  stages, median ms: {}", medians(&starts));
     starts
 }
 
@@ -304,22 +291,56 @@ fn time_between(data: &Path, repository: &Path, from: &str, to: &str) -> Vec<f64
     println!("starting the window {} times to `{to}`", WARMUP + RUNS);
     remember(data, &[repository]);
     let marks = data.join("marks");
-    let gap = || {
+    // What each run reported between the two, counted from the first.
+    let steps = || -> Vec<(String, f64)> {
         start_to(data, &marks, to, true);
         let text = std::fs::read_to_string(&marks).expect("the app's marks");
+        let seen: Vec<(&str, f64)> = text
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter_map(|(name, ms)| Some((name, ms.parse().ok()?)))
+            .collect();
         let at = |stage: &str| {
-            text.lines()
-                .filter_map(|line| line.split_once(' '))
+            seen.iter()
                 .find(|(name, _)| *name == stage)
-                .and_then(|(_, ms)| ms.parse::<f64>().ok())
+                .map(|(_, ms)| *ms)
                 .unwrap_or_else(|| panic!("a run never reported `{stage}`: {text}"))
         };
-        at(to) - at(from)
+        let (start, end) = (at(from), at(to));
+        seen.iter()
+            .filter(|(name, ms)| *name != from && (start..=end).contains(ms))
+            .map(|(name, ms)| ((*name).to_owned(), ms - start))
+            .collect()
     };
     for _ in 0..WARMUP {
-        gap();
+        steps();
     }
-    (0..RUNS).map(|_| gap()).collect()
+    let runs: Vec<Vec<(String, f64)>> = (0..RUNS).map(|_| steps()).collect();
+    println!("  steps from `{from}`, median ms: {}", medians(&runs));
+    stage_times(&runs, to)
+}
+
+/// The median of every stage the runs reported, in the order they came:
+/// which step grew is the first question a slower number raises.
+fn medians(runs: &[Vec<(String, f64)>]) -> String {
+    let mut stages: Vec<(&str, f64)> = Vec::new();
+    for (stage, _) in runs.iter().flatten() {
+        if stages.iter().any(|(known, _)| known == stage) {
+            continue;
+        }
+        let mut times: Vec<f64> = runs
+            .iter()
+            .filter_map(|seen| seen.iter().find(|(name, _)| name == stage))
+            .map(|(_, ms)| *ms)
+            .collect();
+        stages.push((stage, spread(&mut times).0));
+    }
+    stages.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let said: Vec<String> = stages
+        .iter()
+        .map(|(stage, ms)| format!("{stage} {ms:.0}"))
+        .collect();
+    said.join(", ")
 }
 
 /// The milliseconds each start took to reach `stage`.

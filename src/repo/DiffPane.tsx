@@ -9,7 +9,7 @@ import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { Segment, SegmentedControl } from '@/components/ui/segmented-control'
 import { Spinner } from '@/components/ui/spinner'
 import { drawsTheSame, endingsChange, sizeText, storedAs } from '@/lib/changes'
-import { markShown, useFileDiff } from '@/lib/details'
+import { markShown, markStep, useFileDiff } from '@/lib/details'
 import type { DiffLayout } from '@/lib/generated/DiffLayout'
 import type { FileChange } from '@/lib/generated/FileChange'
 import type { FileDiff } from '@/lib/generated/FileDiff'
@@ -36,7 +36,12 @@ export function preloadDiff(): void {
 /** Starts loading the language of the file at `path` beside the read of
  * its change. */
 function prepareLanguage(path: string): void {
-  void loadCodeDiff().then((module) => module.prepare(path))
+  void loadCodeDiff()
+    .then((module) => {
+      markStep('diff-code')
+      return module.prepare(path)
+    })
+    .then(() => markStep('diff-language'))
 }
 
 /** What can be done to the lines of a change in the working copy: move them

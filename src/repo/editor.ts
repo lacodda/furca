@@ -70,8 +70,8 @@ export function languageOf(path: string): LanguageDescription | null {
 /** Starts loading the language of the file at `path`, so it is there when
  * the file's change arrives: the two are read side by side, and an editor
  * made with its language parses the text once rather than twice. */
-export function prepare(path: string): void {
-  void languageOf(path)
+export async function prepare(path: string): Promise<void> {
+  await languageOf(path)
     ?.load()
     .catch(() => undefined)
 }
