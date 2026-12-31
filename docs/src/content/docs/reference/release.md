@@ -210,8 +210,9 @@ and is worth deleting.
 Every tracked file that carries samples and examples - Markdown, workflows,
 installers, JSON, TOML, HTML, scripts - is read for versions of the product:
 `v1.2.3`, or a version after one of its names (`furca 1.2.3`,
-`furca@1.2.3`). A bare `1.2.3` is left alone; in prose it is as often a
-dependency's number. Lockfiles and source code are not read.
+`furca@1.2.3`), or a release pinned by its variable (`FURCA_VERSION=1.2.3`,
+`FURCA_VERSION: "1.2.3"`, `${FURCA_VERSION:-1.2.3}`). A bare `1.2.3` is left
+alone; in prose it is as often a dependency's number. Lockfiles and source code are not read.
 
 Each one is:
 

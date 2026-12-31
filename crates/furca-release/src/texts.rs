@@ -4,8 +4,8 @@
 //! release ships.
 //!
 //! A mention is this product's version when it is written `v1.2.3`, or
-//! follows one of the product's names (`furca 1.2.3`, `furca@1.2.3`). A
-//! bare `1.2.3` is left alone: in prose it is as often a dependency's number
+//! follows one of the product's names (`furca 1.2.3`, `furca@1.2.3`,
+//! `FURCA_VERSION=1.2.3`). A bare `1.2.3` is left alone: in prose it is as often a dependency's number
 //! as ours, and an example that means "some version" writes the shape,
 //! `vX.Y.Z`, which is no version at all.
 //!
@@ -18,6 +18,8 @@
 //! prose after it; a block left open is reported.
 
 use serde::Serialize;
+
+use crate::install::env_prefix;
 
 /// One version written into a text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -166,6 +168,13 @@ fn mentions_in(line: &str, names: &[String]) -> Vec<(usize, usize, String)> {
             }
         }
 
+        if hit.is_none() && word_boundary_before(bytes, at) {
+            hit = names
+                .iter()
+                .find_map(|name| pinned_at(line, at, name))
+                .map(|(number, end)| (at, end, line[number..end].to_owned()));
+        }
+
         if hit.is_none()
             && bytes[at] == b'v'
             && v_boundary_before(bytes, at)
@@ -183,6 +192,30 @@ fn mentions_in(line: &str, names: &[String]) -> Vec<(usize, usize, String)> {
         }
     }
     found
+}
+
+/// The span of the number in a pin of the product `name` that starts at `at`:
+/// `DEMO_VERSION=0.2.0`, the way a compose file, a `.env` and an installer
+/// are told which release to take, spaced or quoted or as a default. One with
+/// a `v` is a mention by itself.
+fn pinned_at(line: &str, at: usize, name: &str) -> Option<(usize, usize)> {
+    let key = env_prefix(name);
+    let rest = line[at..]
+        .strip_prefix(key.as_str())?
+        .strip_prefix("_VERSION")?;
+    let rest = rest.trim_start_matches(['"', '\'', ' ']);
+    let rest = rest
+        .strip_prefix(":-")
+        .or_else(|| rest.strip_prefix(['=', ':']))?;
+    let rest = rest.trim_start_matches(['"', '\'', ' ']);
+    let number = line.len() - rest.len();
+    Some((number, version_at(line, number)?))
+}
+
+/// The key of a pin starts one only as a whole word: `MY_DEMO_VERSION` is
+/// somebody else's.
+fn word_boundary_before(bytes: &[u8], at: usize) -> bool {
+    at == 0 || !(bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_')
 }
 
 /// A `v` starts a version unless it ends a word or a reference such as
@@ -324,6 +357,40 @@ mod tests {
             versions("v1.0.0-beta of aarch64-apple-darwin"),
             ["v1.0.0-beta"]
         );
+    }
+
+    /// A guide that pins an old release goes on telling people to install it,
+    /// and nothing else in the line says it is a version of this product.
+    #[test]
+    fn a_pin_of_the_product_is_a_mention() {
+        for line in [
+            "FURCA_VERSION=0.2.0",
+            "#   FURCA_VERSION=0.2.0                 # the release to run",
+            "$env:FURCA_VERSION = \"0.2.0\"; irm https://example.com | iex",
+            "      FURCA_VERSION: 0.2.0",
+            "image: example.com/furca:${FURCA_VERSION:-0.2.0}",
+            "\"FURCA_VERSION\": \"0.2.0\",",
+            "FURCA_CORE_VERSION=0.2.0",
+        ] {
+            let found = versions(line);
+            assert_eq!(found.len(), 1, "{line}: {found:?}");
+            // The bump rewrites the end of what is found.
+            assert!(
+                found[0].starts_with("FURCA_") && found[0].ends_with("0.2.0"),
+                "{line}: {found:?}"
+            );
+        }
+        assert_eq!(versions("FURCA_VERSION=v0.2.0"), ["v0.2.0"]);
+        for line in [
+            "MY_FURCA_VERSION=0.2.0",
+            "NODE_VERSION=22.11.0",
+            "FURCA_VERSIONS=0.2.0",
+            "FURCA_VERSION 0.2.0",
+            "FURCA_VERSION=0.2",
+            "FURCA_VERSION=latest",
+        ] {
+            assert!(versions(line).is_empty(), "{line}");
+        }
     }
 
     #[test]
