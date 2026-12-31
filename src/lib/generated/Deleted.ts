@@ -6,7 +6,8 @@
  */
 export type Deleted = { 
 /**
- * Its short name, such as `topic` or `v1.0.0`.
+ * Its short name, such as `topic` or `v1.0.0`; `origin/topic` for one
+ * deleted on its remote.
  */
 name: string, 
 /**
@@ -14,7 +15,8 @@ name: string,
  */
 target: string, 
 /**
- * The commits only it held, which nothing names now. git keeps them in
- * its reflog for a while; `0` for a tag, or a branch merged elsewhere.
+ * The commits only it held, which nothing names now. git keeps those of
+ * a branch here in its reflog for a while; `0` for a tag, or a branch
+ * merged elsewhere.
  */
 lost: number, };
