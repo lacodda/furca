@@ -501,8 +501,8 @@ export default function CodeDiff({
     const after = shown(diff.after)
     const language = new Compartment()
     const description = languageOf(diff.file.path)
-    // Loaded already - `prepare` started it with the read - goes in from
-    // the start; otherwise it follows the text.
+    // Loaded beside the read as a rule, and then goes in from the start; one
+    // that took too long follows the text.
     const loaded = description?.support ?? []
     const config: DiffConfig = {
       // The core's hunks for these two texts; anything else - there is

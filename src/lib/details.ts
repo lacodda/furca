@@ -6,6 +6,7 @@ import type { FileChange } from './generated/FileChange'
 import type { FileDiff } from './generated/FileDiff'
 import type { FileLog } from './generated/FileLog'
 import type { Read } from './repos'
+import { together } from './together'
 
 /*
  * A commit's details and one file's change, read when the reader chooses
@@ -100,16 +101,30 @@ export function detailsIfRead(path: string, id: string): Details | undefined {
   return details.get(`${path}\n${id}`)
 }
 
+/** How long a change already read waits for what it is drawn with. */
+const DRAWN_WITH = 100
+
 /** One file's change, in what `scope` says: a commit's id, which never
- * changes, or a moment of the working copy, which is read again at the next. */
-export function useFileDiff(path: string, scope: string, file: FileChange | null): Shown<FileDiff> | null {
+ * changes, or a moment of the working copy, which is read again at the next.
+ *
+ * `prepare` starts loading what the file at a path is drawn with - its
+ * language - beside the read, and the change is shown once both are here:
+ * shown before its language it is drawn twice, and the second drawing, not
+ * the first, is the one the reader waits for. */
+export function useFileDiff(
+  path: string,
+  scope: string,
+  file: FileChange | null,
+  prepare: (path: string) => Promise<unknown>,
+): Shown<FileDiff> | null {
   return useLatest(file === null ? null : `${path}\n${scope}\n${file.path}`, diffs, () => {
     if (file === null) return Promise.reject(new Error('no file'))
     markAsked()
-    return api.fileDiff(path, file).then((read) => {
+    const read = api.fileDiff(path, file).then((diff) => {
       markStep('diff-read')
-      return read
+      return diff
     })
+    return together(read, prepare(file.path), DRAWN_WITH)
   })
 }
 

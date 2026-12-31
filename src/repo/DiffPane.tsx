@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowRight, History, ScanText, X } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
@@ -33,15 +33,12 @@ export function preloadDiff(): void {
   void loadCodeDiff()
 }
 
-/** Starts loading the language of the file at `path` beside the read of
- * its change. */
-function prepareLanguage(path: string): void {
-  void loadCodeDiff()
-    .then((module) => {
-      markStep('diff-code')
-      return module.prepare(path)
-    })
-    .then(() => markStep('diff-language'))
+/** Loads the drawing and the language of the file at `path`. */
+async function prepareLanguage(path: string): Promise<void> {
+  const module = await loadCodeDiff()
+  markStep('diff-code')
+  await module.prepare(path)
+  markStep('diff-language')
 }
 
 /** What can be done to the lines of a change in the working copy: move them
@@ -80,7 +77,7 @@ export function DiffPane({
   onFile?: (pane: Pane) => void
 }) {
   const { t } = useTranslation()
-  const shown = useFileDiff(path, scope, file)
+  const shown = useFileDiff(path, scope, file, prepareLanguage)
   const [picks, setPicks] = useState<Picks>(NO_PICKS)
   // Lines are picked in the change of one file: another file starts with none,
   // and a pick the file read again no longer changes is let go.
@@ -123,9 +120,6 @@ export function DiffPane({
             ? []
             : [{ label: t('changes.discardHunk'), bad: true, act: (hunk: Hunk) => discard([wholeHunk(hunk)]) }]),
         ]
-  useEffect(() => {
-    prepareLanguage(file.path)
-  }, [file.path])
   // A list of the working copy names a file before anything has read it, and
   // what was read says the rest.
   const known = shown?.read.state === 'read' && shown.read.value.file.path === file.path ? shown.read.value.file : file
