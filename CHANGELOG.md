@@ -8,6 +8,27 @@ last release, which follow [Conventional Commits](https://www.conventionalcommit
 $ git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
 ```
 
+## [0.22.0] - 2026-12-31
+
+### Bug Fixes
+- Let the arrows reach every row of the palette
+- Read the last commit of a shallow clone
+- Count the stack's age in whole days
+- Announce a refusal to a screen reader
+
+### Features
+- Tell an update of the stack by the lockfiles
+- Prove the install past other copies on the PATH
+- See a release pinned by its variable
+- Let a newer push answer for the run it cancelled
+- Delete a branch on its remote
+
+### Performance
+- Draw the first diff once, with its language
+
+### Testing
+- Say where the first diff spends its time
+
 ## [0.21.0] - 2026-12-29
 
 ### CI
