@@ -25,7 +25,7 @@ mod job;
 mod wait;
 
 pub use job::{Job, excerpt, failures, lacked_machines};
-pub use wait::{Pace, Waited, Watch, states};
+pub use wait::{Pace, Waited, Watch, replaced, states};
 
 /// The longest a forge is taken at its word about when to ask again: GitHub
 /// counts its questions by the hour.
@@ -47,6 +47,24 @@ pub struct Run {
     pub reference: Option<String>,
     pub state: State,
     pub url: String,
+    /// The commit it ran on, when that is not the one asked about: a newer
+    /// push cancelled the run there was and started this one in its place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer_commit: Option<String>,
+}
+
+impl Run {
+    /// How it stands, and where when that is another commit.
+    pub fn stands(&self) -> String {
+        match &self.newer_commit {
+            Some(commit) => format!(
+                "{} on {}",
+                self.state.word(),
+                &commit[..commit.len().min(7)]
+            ),
+            None => self.state.word().to_owned(),
+        }
+    }
 }
 
 /// Where a run stands.
@@ -123,6 +141,11 @@ pub trait Forge {
     /// The jobs of `run` that did not end well, without their logs. A forge
     /// that tells nothing of its jobs names none.
     fn bad_jobs(&self, run: &Run) -> Result<Vec<Job>, Unanswered>;
+
+    /// The newest run of the workflow of `run`, on whatever commit, for the
+    /// same event and reference; `None` when there is none, or the forge is
+    /// not one that can be asked.
+    fn newest_of(&self, run: &Run) -> Result<Option<Run>, Unanswered>;
 
     /// The whole log of `job`.
     fn log(&self, job: &Job) -> Result<String, Unanswered>;
@@ -466,6 +489,32 @@ impl Forge for Http {
         Ok(out)
     }
 
+    fn newest_of(&self, run: &Run) -> Result<Option<Run>, Unanswered> {
+        let (Provider::Github, Some(reference)) = (self.place.provider, &run.reference) else {
+            return Ok(None);
+        };
+        let path = format!(
+            "{}/actions/workflows/{}/runs?branch={}&event={}&per_page=1",
+            self.repo_path(),
+            run.workflow,
+            in_query(reference),
+            in_query(&run.event)
+        );
+        let Some(body) = self.get(&path)? else {
+            return Ok(None);
+        };
+        Ok(github_runs(&body)
+            .into_iter()
+            .next()
+            .map(|(_, mut newest)| {
+                newest.newer_commit = body
+                    .pointer("/workflow_runs/0/head_sha")
+                    .and_then(|sha| sha.as_str())
+                    .map(str::to_owned);
+                newest
+            }))
+    }
+
     fn log(&self, job: &Job) -> Result<String, Unanswered> {
         let label = self.place.provider.label();
         if self.place.provider != Provider::Github {
@@ -761,6 +810,19 @@ fn assets_called(page: &serde_json::Value, name: &str) -> Vec<u64> {
         .collect()
 }
 
+/// `value` as it stands in a query: a branch may be called `fix/a+b#1`.
+fn in_query(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 fn text(value: &serde_json::Value, key: &str) -> String {
     value
         .get(key)
@@ -846,6 +908,7 @@ fn github_runs(body: &serde_json::Value) -> Vec<(String, Run)> {
                     .map(str::to_owned),
                 state,
                 url: text(run, "html_url"),
+                newer_commit: None,
             },
         ));
     }
@@ -893,6 +956,7 @@ fn forgejo_runs(body: &serde_json::Value, sha: &str) -> Vec<(String, Run)> {
                 reference,
                 state,
                 url: text(run, "html_url"),
+                newer_commit: None,
             },
         ));
     }
@@ -1045,6 +1109,12 @@ mod tests {
             [("ci.yml", State::Pending), ("publish.yml", State::Success)]
         );
         assert_eq!(runs[0].name, "ci");
+    }
+
+    #[test]
+    fn a_branch_is_written_into_a_query_as_it_is_called() {
+        assert_eq!(in_query("main"), "main");
+        assert_eq!(in_query("fix/a+b#1 & c"), "fix/a%2Bb%231%20%26%20c");
     }
 
     #[test]

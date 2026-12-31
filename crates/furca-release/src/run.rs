@@ -2398,12 +2398,7 @@ fn status_word(status: Status) -> &'static str {
 fn run_lines(forge: &dyn Forge, runs: &[Run]) -> Vec<String> {
     let mut lines = Vec::new();
     for run in runs {
-        lines.push(format!(
-            "{} {}: {}",
-            run.workflow,
-            run.state.word(),
-            run.url
-        ));
+        lines.push(format!("{} {}: {}", run.workflow, run.stands(), run.url));
         if !run.state.done() || run.state.green() {
             continue;
         }

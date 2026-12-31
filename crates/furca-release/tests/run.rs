@@ -499,6 +499,7 @@ impl Forge for FakeForge {
             reference: Some(reference.to_owned()),
             state,
             url: format!("https://ci.example/{workflow}"),
+            newer_commit: None,
         };
         if self.0.publish.get() == State::Success
             && let Some(held) = self.0.held.borrow_mut().as_mut()
@@ -531,6 +532,16 @@ impl Forge for FakeForge {
 
     fn bad_jobs(&self, _run: &Run) -> Result<Vec<Job>, Unanswered> {
         Ok(self.0.bad_jobs.borrow().clone())
+    }
+
+    /// A newer push has a green run of every workflow.
+    fn newest_of(&self, run: &Run) -> Result<Option<Run>, Unanswered> {
+        Ok(Some(Run {
+            id: 2,
+            state: State::Success,
+            newer_commit: Some("1a2b3c4d5e".to_owned()),
+            ..run.clone()
+        }))
     }
 
     fn log(&self, _job: &Job) -> Result<String, Unanswered> {

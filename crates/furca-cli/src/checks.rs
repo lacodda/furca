@@ -1,7 +1,9 @@
 //! `checks`: the CI runs on a commit, why one failed, and starting one again -
 //! and the waiting for them that `push --wait-ci` shares.
 
-use furca_release::hosting::{Forge, Job, Run, State, Waited, Watch, failures, lacked_machines};
+use furca_release::hosting::{
+    Forge, Job, Run, State, Waited, Watch, failures, lacked_machines, replaced,
+};
 use furca_release::{Patience, Patient};
 use serde::Serialize;
 
@@ -85,11 +87,17 @@ pub(crate) fn wait(
     })
 }
 
-/// The runs, each that did not end well with the jobs that did not. A forge
-/// that will not tell them leaves the run as it read before.
+/// The runs, each that did not end well with the jobs that did not, and in
+/// place of one that a newer push cancelled the run of that push. A forge that
+/// will not tell them leaves the run as it read before.
 fn looked_into(forge: &dyn Forge, runs: Vec<Run>) -> Vec<Checked> {
     runs.into_iter()
         .map(|mut run| {
+            match replaced(forge, &run) {
+                Ok(Some(newer)) => run = newer,
+                Ok(None) => {}
+                Err(error) => say("ci", &format!("{}: {error}", run.workflow)),
+            }
             let mut jobs = Vec::new();
             if run.state.done() && !run.state.green() {
                 match failures(forge, &run) {
@@ -163,7 +171,13 @@ pub(crate) fn checks(
 
 /// The runs in columns, and under them why each that failed did.
 fn run_lines(runs: &[Checked]) -> Vec<String> {
-    let started = |r: &Run| format!("{} ({})", r.event, r.reference.as_deref().unwrap_or("-"));
+    let started = |r: &Run| {
+        let on = r.reference.as_deref().unwrap_or("-");
+        match &r.newer_commit {
+            Some(commit) => format!("{} ({on}, newer {})", r.event, short(commit)),
+            None => format!("{} ({on})", r.event),
+        }
+    };
     let wide = |width: &dyn Fn(&Run) -> usize| runs.iter().map(|c| width(&c.run)).max();
     let word = wide(&|r| r.state.word().len()).unwrap_or(0).max(9);
     let workflow = wide(&|r| r.workflow.len()).unwrap_or(0);

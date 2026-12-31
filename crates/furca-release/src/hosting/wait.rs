@@ -1,6 +1,8 @@
 //! Waiting for the runs on a commit on a forge that may be short of machines.
 //! A run that had none says nothing of the commit, so it does not end the
-//! wait: it is waited for until it has been started again and has had one.
+//! wait: it is waited for until it has been started again and has had one. Nor
+//! does a run that a newer push cancelled to start its own: that one is waited
+//! for in its place.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -81,9 +83,21 @@ pub fn states(runs: &[Run]) -> String {
         return "waiting for the runs to start".to_owned();
     }
     runs.iter()
-        .map(|r| format!("{} {}", r.workflow, r.state.word()))
+        .map(|r| format!("{} {}", r.workflow, r.stands()))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The run that answers for the cancelled `run`: the one a newer push started
+/// in its place. A workflow whose `concurrency` cancels what it overtakes
+/// leaves every commit but the last with a run that says nothing of it; the
+/// newest run is of a tree that has this commit in it. `None` when nobody has
+/// pushed since, and somebody's hand it was.
+pub fn replaced(forge: &dyn Forge, run: &Run) -> Result<Option<Run>, Unanswered> {
+    if run.state != State::Cancelled || run.newer_commit.is_some() {
+        return Ok(None);
+    }
+    Ok(forge.newest_of(run)?.filter(|newest| newest.id != run.id))
 }
 
 /// The runs a wait is for, and how it goes about it.
@@ -94,7 +108,8 @@ pub struct Watch<'a> {
     /// Which of its runs count.
     pub keep: &'a dyn Fn(&Run) -> bool,
     /// The workflows (file names) that must be among them; with none named, at
-    /// least one run must appear.
+    /// least one run must appear. These have to pass on the commit itself: a
+    /// newer push does not answer for them.
     pub expect: &'a [&'a str],
     /// Runs asked to start again just now. A forge goes on showing the attempt
     /// before for a moment, and that one is over.
@@ -112,6 +127,7 @@ impl Watch<'_> {
         let pace = self.forge.pace();
         let mut waited = Duration::ZERO;
         let mut last: Option<Vec<(String, u64, State)>> = None;
+        let mut told = None;
         // The attempts found to have had no machine: `(run, attempt)`.
         let mut dropped: BTreeSet<(u64, u64)> = BTreeSet::new();
         // Since when nobody has started them again.
@@ -140,13 +156,12 @@ impl Watch<'_> {
                     waited = Duration::ZERO;
                     idle = None;
                 }
-                let said = |states: &[(String, u64, State)]| -> Vec<(String, State)> {
-                    states.iter().map(|(w, _, s)| (w.clone(), *s)).collect()
-                };
-                if last.as_deref().map(said) != Some(said(&states)) {
-                    (self.tell)(&self::states(&runs));
-                }
                 last = Some(states);
+            }
+            let line = self::states(&runs);
+            if told.as_ref() != Some(&line) {
+                (self.tell)(&line);
+                told = Some(line);
             }
 
             let missing: Vec<String> = if !self.expect.is_empty() {
@@ -188,8 +203,8 @@ impl Watch<'_> {
     }
 
     /// Puts right what the forge says of `run`: one just started again still
-    /// reads as it ended before, and one that had no machine as cancelled or
-    /// failed.
+    /// reads as it ended before, one that a newer push replaced as cancelled,
+    /// and one that had no machine as cancelled or failed.
     fn look_again(
         &self,
         run: &mut Run,
@@ -201,6 +216,11 @@ impl Watch<'_> {
             .any(|r| r.id == run.id && r.attempt >= run.attempt)
         {
             run.state = State::Pending;
+        }
+        if !self.expect.contains(&run.workflow.as_str())
+            && let Some(newer) = replaced(self.forge, run)?
+        {
+            *run = newer;
         }
         if !run.state.red() {
             return Ok(());
@@ -256,6 +276,9 @@ mod tests {
         jobs: Vec<Job>,
         reruns: Cell<usize>,
         takes_reruns: bool,
+        /// What the newest run of a workflow is, by question; none stands for
+        /// a commit nothing was pushed after.
+        newest: RefCell<Vec<Run>>,
     }
 
     impl Forge for Scripted {
@@ -269,6 +292,14 @@ mod tests {
         }
         fn bad_jobs(&self, _run: &Run) -> Result<Vec<Job>, Unanswered> {
             Ok(self.jobs.clone())
+        }
+        fn newest_of(&self, run: &Run) -> Result<Option<Run>, Unanswered> {
+            let mut newest = self.newest.borrow_mut();
+            Ok(match newest.len() {
+                0 => Some(run.clone()),
+                1 => Some(newest[0].clone()),
+                _ => Some(newest.remove(0)),
+            })
         }
         fn log(&self, _job: &Job) -> Result<String, Unanswered> {
             Ok(String::new())
@@ -328,6 +359,7 @@ mod tests {
             reference: Some("main".to_owned()),
             state,
             url: String::new(),
+            newer_commit: None,
         }
     }
 
@@ -363,6 +395,7 @@ mod tests {
                 jobs,
                 reruns: Cell::new(0),
                 takes_reruns: true,
+                newest: RefCell::default(),
             }
         }
 
@@ -492,6 +525,71 @@ mod tests {
         let went = Scripted::new(last, bad).wait(&[]);
         assert!(matches!(went.end, Waited::Dropped { .. }), "{went:?}");
         assert_eq!(went.reruns, 0);
+    }
+
+    /// A run on the push after, of the same workflow.
+    fn newer(workflow: &str, state: State) -> Run {
+        Run {
+            id: 2,
+            newer_commit: Some("1a2b3c4d5e6f".to_owned()),
+            ..run(workflow, state)
+        }
+    }
+
+    #[test]
+    fn the_run_of_a_newer_push_answers_for_the_one_it_cancelled() {
+        let answers = vec![
+            vec![
+                run("audit.yml", State::Pending),
+                run("ci.yml", State::Pending),
+            ],
+            vec![
+                run("audit.yml", State::Cancelled),
+                run("ci.yml", State::Pending),
+            ],
+            vec![
+                run("audit.yml", State::Cancelled),
+                run("ci.yml", State::Pending),
+            ],
+            vec![
+                run("audit.yml", State::Cancelled),
+                run("ci.yml", State::Success),
+            ],
+        ];
+        let replaced_by = |states: [State; 2]| {
+            let forge = Scripted::new(answers.clone(), Vec::new());
+            *forge.newest.borrow_mut() = states.map(|s| newer("audit.yml", s)).to_vec();
+            forge.wait(&[])
+        };
+        let went = replaced_by([State::Pending, State::Success]);
+        assert!(matches!(went.end, Waited::Green { .. }), "{went:?}");
+        assert_eq!(
+            went.said,
+            [
+                "audit.yml running, ci.yml running",
+                "audit.yml running on 1a2b3c4, ci.yml running",
+                "audit.yml passed on 1a2b3c4, ci.yml running",
+                "audit.yml passed on 1a2b3c4, ci.yml passed",
+            ]
+        );
+        let went = replaced_by([State::Pending, State::Failure]);
+        assert!(matches!(went.end, Waited::Red { .. }), "{went:?}");
+    }
+
+    #[test]
+    fn a_run_cancelled_by_hand_or_wanted_on_this_commit_is_red() {
+        let went = waited(vec![vec![
+            run("audit.yml", State::Cancelled),
+            run("ci.yml", State::Pending),
+        ]]);
+        assert!(matches!(went.end, Waited::Red { .. }), "{went:?}");
+
+        // What a release is tagged on has passed there, and not in a newer
+        // tree.
+        let forge = Scripted::new(vec![vec![run("ci.yml", State::Cancelled)]], Vec::new());
+        *forge.newest.borrow_mut() = vec![newer("ci.yml", State::Success)];
+        let went = forge.wait(&[]);
+        assert!(matches!(went.end, Waited::Red { .. }), "{went:?}");
     }
 
     #[test]

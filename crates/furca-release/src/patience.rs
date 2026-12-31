@@ -177,6 +177,10 @@ impl<T: Forge + ?Sized> Forge for Patient<'_, T> {
         self.patience.ask(|| self.asked.bad_jobs(run))
     }
 
+    fn newest_of(&self, run: &Run) -> Result<Option<Run>, Unanswered> {
+        self.patience.ask(|| self.asked.newest_of(run))
+    }
+
     fn log(&self, job: &Job) -> Result<String, Unanswered> {
         self.patience.ask(|| self.asked.log(job))
     }

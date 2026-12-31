@@ -69,6 +69,18 @@ What says nothing of the commit does not end the wait:
   it to be started again: ten minutes for the repository to do that by a
   workflow of its own, and then it asks for it itself, up to the sixth attempt.
   A job that failed on its own beside it is a failure all the same.
+- **A newer push replaced the run.** A workflow whose `concurrency` has
+  `cancel-in-progress` drops the run of the commit before, and that run reads as
+  cancelled. The newer commit holds this one, so its run of the same workflow is
+  waited for and shown in place of the cancelled one, with the commit it is on:
+
+  ```text
+    passed     audit.yml  push (main, newer 1a2b3c4)  https://github.com/acme/app/actions/runs/108
+    passed     ci.yml     push (main)                 https://github.com/acme/app/actions/runs/101
+  ```
+
+  Without `--wait` it is shown as well. A run cancelled with nothing pushed
+  since was cancelled by hand, and is not green. Only GitHub is asked about this.
 
 The runs have five minutes to appear and two hours to finish; a run started
 again has its two hours anew.
@@ -107,10 +119,11 @@ $ furca checks --json
 | `runs[].workflow` | The workflow's file name. |
 | `runs[].reference` | The branch or tag the run was started for. |
 | `runs[].state` | `pending`, `success`, `skipped`, `cancelled`, `dropped` - it had no machine - or `failure`. |
+| `runs[].newer_commit` | The commit the run is on, when a newer push replaced the run on the one asked about; absent otherwise. |
 | `runs[].jobs[]` | The jobs that did not end well; empty for a run that did, and on Forgejo. |
 | `runs[].jobs[].step` | The step the job failed at, or `null`. |
 | `runs[].jobs[].log` | The lines of its log that say why, for the first four jobs that failed. |
-| `green` | At least one run, every run ended, and none failed, was cancelled or had no machine. |
+| `green` | At least one run, every run ended, and none failed, was cancelled by hand or had no machine. |
 
 ## Exit status
 
