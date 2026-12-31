@@ -116,7 +116,7 @@ export function StashButton({ path, labelClass }: { path: string; labelClass?: s
               <Input autoFocus value={message} onChange={(event) => setMessage(event.target.value)} />
             </Field>
             {said !== null && (
-              <Alert tone="bad" title={t('stash.failed')}>
+              <Alert role="alert" tone="bad" title={t('stash.failed')}>
                 <span className="whitespace-pre-wrap">{said}</span>
               </Alert>
             )}

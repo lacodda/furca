@@ -231,6 +231,7 @@ export function ReachFailure({ path }: { path: string }) {
   return (
     <div className="shrink-0 border-b border-line bg-raise px-3 py-2">
       <Alert
+        role="alert"
         tone="bad"
         title={took.length > 0 ? t('reach.failedSome', { remotes: took.join(', ') }) : t(`reach.failed.${outcome.doing}`)}
       >
@@ -313,7 +314,7 @@ function RemoteForm({ path, remote, onDone }: { path: string; remote?: Remote; o
           <Input value={url} spellCheck={false} onChange={(event) => setUrl(event.target.value)} />
         </Field>
         {said !== null && (
-          <Alert tone="bad" title={t('remote.failed')}>
+          <Alert role="alert" tone="bad" title={t('remote.failed')}>
             <span className="whitespace-pre-wrap">{said}</span>
           </Alert>
         )}

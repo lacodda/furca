@@ -251,7 +251,7 @@ function StartForm({ path, sidebar, onDone }: { path: string; sidebar: Sidebar; 
           </p>
         )}
         {said !== null && (
-          <Alert tone="bad" title={t('reach.failed.start')}>
+          <Alert role="alert" tone="bad" title={t('reach.failed.start')}>
             <span className="whitespace-pre-wrap">{said}</span>
           </Alert>
         )}

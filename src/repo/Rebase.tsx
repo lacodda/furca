@@ -196,7 +196,7 @@ function useStep(path: string, onDone: () => void) {
 function Refused({ title, said }: { title: string; said: string | null }) {
   if (said === null) return null
   return (
-    <Alert tone="bad" title={title}>
+    <Alert role="alert" tone="bad" title={title}>
       <span className="whitespace-pre-wrap">{said}</span>
     </Alert>
   )

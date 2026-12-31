@@ -379,6 +379,7 @@ function Shell({ initial }: { initial: WindowState }) {
 
       {notice !== null && (
         <Alert
+          role="alert"
           tone="bad"
           className="m-2 mb-0 whitespace-pre-line"
           action={
