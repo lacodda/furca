@@ -1326,7 +1326,7 @@ fn an_update_of_the_stack_may_be_a_build_commit() {
     repo.commit("build(deps): update the stack", NOW + 6 * DAY);
     let check = stack();
     assert_eq!(check.status, Status::Pass, "{check:?}");
-    assert_eq!(check.summary, "updated yesterday");
+    assert_eq!(check.summary, "updated a day ago");
 }
 
 /// What moved the stack is said by the lockfiles, and not by the words of the

@@ -1885,10 +1885,12 @@ fn bump_word(bump: Bump) -> &'static str {
     }
 }
 
+/// How long ago, in whole days gone by: not "today" and "yesterday", which
+/// change at midnight and would argue with the date beside them.
 fn days_ago(days: i64) -> String {
     match days {
-        0 => "today".to_owned(),
-        1 => "yesterday".to_owned(),
+        0 => "less than a day ago".to_owned(),
+        1 => "a day ago".to_owned(),
         n => format!("{n} days ago"),
     }
 }

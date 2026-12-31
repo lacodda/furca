@@ -38,7 +38,7 @@ stage v0.3.0 "Release engine: plan"
   pass  number        v0.3.0 is free: a minor step after v0.2.0
                         the commits alone would give v0.2.1
   pass  commits       1 commit since v0.2.0: 1 other
-  pass  stack         updated today
+  pass  stack         updated less than a day ago
                         297fbea chore(deps): update the toolchain and dependencies on 2026-10-04
   pass  manifests     7 fields say 0.2.0, the bump rewrites them
   pass  readme        one README, its links absolute
