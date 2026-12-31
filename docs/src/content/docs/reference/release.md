@@ -317,6 +317,18 @@ what is on the machine afterwards:
 4. `aliases` - every name in `post.install.aliases` is on the `PATH` with the
    same hash.
 
+The `PATH` may hold more than one copy of a product: the wrapper its npm package
+puts there, a build of your own. The proof looks through them for the release's
+build, and npm's wrapper is never taken for it - it is a script, and hashes like
+nothing on the release page. A copy that runs before the proven one does not stop
+the release, because the install is made; it is named, with what to do about it:
+
+```text
+  install    demo 0.3.0 is installed, the release's own build
+  install    `demo` runs C:\Users\ada\AppData\Roaming\npm\demo.cmd of the npm package demo-cli, earlier on the PATH: it says `demo 0.2.0`
+  install    `npm i -g demo-cli@0.3.0` brings it up to date
+```
+
 On Windows the installer renames a running `furca.exe` aside before it copies
 the new one, so a furca can install its own release.
 

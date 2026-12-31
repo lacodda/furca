@@ -358,6 +358,10 @@ struct World {
     alias: RefCell<Option<Vec<u8>>>,
     /// What the installed program says for `--version`.
     says: RefCell<String>,
+    /// Copies earlier on the PATH than the installer's, and what they say.
+    earlier: RefCell<Vec<(PathBuf, String)>>,
+    /// The PATH does not have the installer's directory yet.
+    hidden: Cell<bool>,
     install_exit: Cell<i32>,
     deploy_exit: Cell<i32>,
     installed: Cell<usize>,
@@ -428,6 +432,8 @@ impl World {
             installs: RefCell::new(RELEASED.to_vec()),
             alias: RefCell::new(None),
             says: RefCell::new("demo 0.3.0".to_owned()),
+            earlier: RefCell::default(),
+            hidden: Cell::default(),
             install_exit: Cell::new(0),
             deploy_exit: Cell::new(0),
             installed: Cell::new(0),
@@ -719,12 +725,28 @@ impl Machine for FakeMachine {
         .shell(line, dir)
     }
 
-    fn find(&self, name: &str) -> Option<PathBuf> {
-        Some(self.bin.join(exe(name))).filter(|p| p.is_file())
+    fn find(&self, name: &str) -> Vec<PathBuf> {
+        let earlier = self.world.earlier.borrow();
+        let earlier = earlier.iter().filter(|(path, _)| {
+            path.file_stem()
+                .is_some_and(|stem| stem.to_string_lossy() == name)
+        });
+        earlier
+            .map(|(path, _)| path.clone())
+            .chain((!self.world.hidden.get()).then(|| self.bin.join(exe(name))))
+            .filter(|path| path.is_file())
+            .collect()
     }
 
-    fn version(&self, _program: &Path) -> Result<String, String> {
-        Ok(self.world.says.borrow().clone())
+    fn version(&self, program: &Path) -> Result<String, String> {
+        let earlier = self.world.earlier.borrow();
+        Ok(earlier
+            .iter()
+            .find(|(path, _)| path == program)
+            .map_or_else(
+                || self.world.says.borrow().clone(),
+                |(_, says)| says.clone(),
+            ))
     }
 }
 
@@ -2167,6 +2189,95 @@ fn an_install_that_is_not_the_release_build_stops_and_resume_carries_on() {
     assert_eq!(status(&report, "install"), StepStatus::Done);
     assert_eq!(world.installed.get(), 2);
     assert_eq!(world.shipped.borrow().len(), 1);
+}
+
+/// The PATH may hold copies of the product before the one just installed. The
+/// release is proven where it stands, and each of them is named.
+#[test]
+fn a_copy_earlier_on_the_path_is_named_and_stops_nothing() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    let elsewhere = tempfile::tempdir().expect("temp dir");
+    let put = |name: &str, text: &str, says: &str| {
+        let path = elsewhere.path().join(name);
+        std::fs::write(&path, text).expect("write");
+        world
+            .earlier
+            .borrow_mut()
+            .push((path.clone(), says.to_owned()));
+        path
+    };
+    let launcher = "@\"%dp0%\\node_modules\\demo-cli\\bin\\demo.js\" %*\r\n";
+    put("demo.cmd", launcher, "demo 0.2.0");
+    put("dm.cmd", launcher, "demo 0.3.0");
+    let own = put("demo.build", "built at home", "demo 0.3.0");
+    let (report, said) = go(&pair, &world, Mode::Run);
+
+    assert!(report.released, "{report:#?}");
+    let install = report
+        .steps
+        .iter()
+        .find(|step| step.name == "install")
+        .expect("the step");
+    let says = |start: &str, end: &str| {
+        install
+            .details
+            .iter()
+            .any(|line| line.starts_with(start) && line.ends_with(end))
+    };
+    assert!(
+        says(
+            "warn first: `demo` runs ",
+            "demo.cmd of the npm package demo-cli, earlier on the PATH: it says `demo 0.2.0`"
+        ),
+        "{install:#?}"
+    );
+    assert!(
+        says("  `npm i -g demo-cli@0.3.0`", "up to date"),
+        "{install:#?}"
+    );
+    assert!(
+        says(
+            &format!("warn first: `demo` runs {}, earlier", own.display()),
+            "it says `demo 0.3.0`"
+        ),
+        "{install:#?}"
+    );
+    assert!(
+        says(
+            "pass first: `dm` runs ",
+            "of demo-cli, which is 0.3.0 as well"
+        ),
+        "{install:#?}"
+    );
+    assert!(
+        said.iter()
+            .any(|line| line.contains("npm i -g demo-cli@0.3.0")),
+        "it is said while the run goes: {said:#?}"
+    );
+}
+
+/// With npm's copy alone on the PATH, the release's own build is not there yet.
+#[test]
+fn an_npm_launcher_is_not_the_installed_program() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    let elsewhere = tempfile::tempdir().expect("temp dir");
+    let launcher = elsewhere.path().join("demo.cmd");
+    std::fs::write(
+        &launcher,
+        "@\"%dp0%\\node_modules\\demo-cli\\bin\\demo.js\" %*",
+    )
+    .expect("write");
+    *world.earlier.borrow_mut() = vec![(launcher, "demo 0.3.0".to_owned())];
+    world.hidden.set(true);
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "install", "{report:#?}");
+    let summary = &report.stopped().expect("stopped").summary;
+    assert!(
+        summary.contains("of the npm package demo-cli, and nothing else: open a new terminal"),
+        "{summary}"
+    );
 }
 
 #[test]

@@ -8,6 +8,11 @@
 //! same as the binary inside the release page's archive for this machine's
 //! target, and so does every alias next to it. A version alone proves
 //! little: a local build of the same number prints the same.
+//!
+//! The PATH may hold more copies than the installer's: the npm wrapper of the
+//! same product, a build of the owner's. The proof is of the release's own
+//! build, wherever it stands among them; a copy that comes before it is named,
+//! with what brings it up to date.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
@@ -48,8 +53,9 @@ pub trait Machine {
     /// killed.
     fn shell(&self, line: &str, dir: &Path) -> std::io::Result<Option<i32>>;
 
-    /// The file the command `name` runs, as the PATH finds it.
-    fn find(&self, name: &str) -> Option<PathBuf>;
+    /// Every file on the PATH the command `name` could run, the one it does
+    /// run first.
+    fn find(&self, name: &str) -> Vec<PathBuf>;
 
     /// What `program --version` prints.
     fn version(&self, program: &Path) -> Result<String, String>;
@@ -111,12 +117,18 @@ impl Machine for Local {
         self.wait(command)
     }
 
-    fn find(&self, name: &str) -> Option<PathBuf> {
-        let path = std::env::var_os("PATH")?;
+    fn find(&self, name: &str) -> Vec<PathBuf> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
         let names = executable_names(name);
-        std::env::split_paths(&path)
-            .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
-            .find(|candidate| candidate.is_file())
+        let mut found: Vec<PathBuf> = Vec::new();
+        for dir in std::env::split_paths(&path) {
+            for candidate in names.iter().map(|name| dir.join(name)) {
+                if candidate.is_file() && !found.contains(&candidate) {
+                    found.push(candidate);
+                }
+            }
+        }
+        found
     }
 
     fn version(&self, program: &Path) -> Result<String, String> {
@@ -388,19 +400,30 @@ pub(crate) fn install(
     }
     checks.push(pass("installer", format!("{installer} installed {tag}")));
 
-    // Where the program and its aliases are now.
-    let locate = |name: &str| -> Option<PathBuf> {
-        match into {
+    // Where the program and its aliases are now: every copy, npm's wrappers
+    // told from the programs.
+    let locate = |name: &str| -> Vec<Copy> {
+        let found = match into {
             InstallTo::Owner => machine.find(name),
-            InstallTo::Dir(dir) => Some(dir.join(binary_name(name))).filter(|p| p.is_file()),
-        }
+            InstallTo::Dir(dir) => vec![dir.join(binary_name(name))],
+        };
+        found
+            .into_iter()
+            .filter(|path| path.is_file())
+            .map(Copy::at)
+            .collect()
     };
-    let Some(path) = locate(bin) else {
-        let summary = match into {
-            InstallTo::Owner => format!(
+    let copies = locate(bin);
+    let programs: Vec<&Path> = programs_of(&copies).collect();
+    let Some(first) = programs.first() else {
+        let summary = match (into, copies.first()) {
+            (InstallTo::Owner, None) => format!(
                 "`{bin}` is not on the PATH: open a new terminal if the installer just added its directory, then resume"
             ),
-            InstallTo::Dir(dir) => format!(
+            (InstallTo::Owner, Some(wrapper)) => format!(
+                "`{bin}` on the PATH is {wrapper}, and nothing else: open a new terminal if the installer just added its directory, then resume"
+            ),
+            (InstallTo::Dir(dir), _) => format!(
                 "the installer put no {} in {}",
                 binary_name(bin),
                 dir.display()
@@ -409,58 +432,74 @@ pub(crate) fn install(
         checks.push(fail("found", summary, Vec::new()));
         return checks;
     };
-    checks.push(pass("found", path.display().to_string()));
 
-    let said = machine.version(&path);
-    match &said {
-        Ok(text) if says_version(text, version) => {
-            checks.push(pass("version", format!("{} says `{text}`", path.display())));
-        }
-        Ok(text) => {
-            checks.push(fail(
-                "version",
-                format!("{} says `{text}`, not {version}", path.display()),
-                vec!["another copy earlier on the PATH, or an installer that ignores its pinned version".to_owned()],
-            ));
-            return checks;
-        }
-        Err(why) => {
-            checks.push(fail("version", why.clone(), Vec::new()));
-            return checks;
+    // The copies that say the release's version, and what the first program
+    // says when none does.
+    let mut speaking: Vec<(&Path, String)> = Vec::new();
+    let mut otherwise = None;
+    for path in &programs {
+        match machine.version(path) {
+            Ok(text) if says_version(&text, version) => speaking.push((path, text)),
+            answer => {
+                otherwise.get_or_insert(answer);
+            }
         }
     }
+    if speaking.is_empty() {
+        checks.push(pass("found", first.display().to_string()));
+        checks.push(match otherwise {
+            Some(Err(why)) => fail("version", why, Vec::new()),
+            Some(Ok(text)) => fail(
+                "version",
+                format!("{} says `{text}`, not {version}", first.display()),
+                vec!["another copy earlier on the PATH, or an installer that ignores its pinned version".to_owned()],
+            ),
+            None => unreachable!("every program answered, and none said the version"),
+        });
+        return checks;
+    }
 
-    let installed = match sha256_of(&path) {
-        Ok(hash) => hash,
-        Err(why) => {
-            checks.push(fail("build", why, Vec::new()));
-            return checks;
-        }
-    };
     say(&format!(
         "comparing {} with the release's own build",
-        path.display()
+        speaking[0].0.display()
     ));
     let named = files
         .get(TARGET)
         .map(|file| config::filled(file, tag, version));
-    match released_build(forge, tag, bin, named.as_deref()) {
-        Ok(Some((asset, hash))) if hash == installed => checks.push(Check {
-            name: "build",
-            status: Status::Pass,
-            summary: format!("the release's own build, as in {asset}"),
-            details: vec![format!("sha256 {installed}")],
-        }),
+    // The release's build among the copies, or why the first is not it.
+    let mut stands = None;
+    let build = match released_build(forge, tag, bin, named.as_deref()) {
         Ok(Some((asset, hash))) => {
-            checks.push(fail(
-                "build",
-                format!("{} is not the build in {asset}", path.display()),
-                vec![
-                    format!("installed sha256 {installed}"),
-                    format!("released  sha256 {hash}"),
-                ],
-            ));
-            return checks;
+            let mut hashes = Vec::new();
+            for (path, text) in &speaking {
+                match sha256_of(path) {
+                    Ok(own) if own == hash => {
+                        stands = Some((*path, text, hash.clone()));
+                        break;
+                    }
+                    own => hashes.push(own),
+                }
+            }
+            match hashes.into_iter().next() {
+                _ if stands.is_some() => Check {
+                    name: "build",
+                    status: Status::Pass,
+                    summary: format!("the release's own build, as in {asset}"),
+                    details: vec![format!("sha256 {hash}")],
+                },
+                Some(Err(why)) => fail("build", why, Vec::new()),
+                own => fail(
+                    "build",
+                    format!("{} is not the build in {asset}", speaking[0].0.display()),
+                    vec![
+                        format!(
+                            "installed sha256 {}",
+                            own.and_then(Result::ok).unwrap_or_default()
+                        ),
+                        format!("released  sha256 {hash}"),
+                    ],
+                ),
+            }
         }
         Ok(None) => {
             let summary = match &named {
@@ -471,42 +510,164 @@ pub(crate) fn install(
                     "the release page of {tag} has no archive for {TARGET} with {bin} in it"
                 ),
             };
-            checks.push(fail("build", summary, Vec::new()));
-            return checks;
+            fail("build", summary, Vec::new())
         }
-        Err(why) => {
-            checks.push(fail("build", why, Vec::new()));
-            return checks;
-        }
-    }
-
-    if aliases.is_empty() {
+        Err(why) => fail("build", why, Vec::new()),
+    };
+    let (path, text) = stands
+        .as_ref()
+        .map_or((speaking[0].0, &speaking[0].1), |(path, text, _)| {
+            (*path, *text)
+        });
+    checks.push(pass("found", path.display().to_string()));
+    checks.push(pass("version", format!("{} says `{text}`", path.display())));
+    checks.push(build);
+    let Some((_, _, installed)) = stands else {
         return checks;
-    }
+    };
+
+    let mut before = shadows(bin, &copies, path, version, machine);
     let mut wrong = Vec::new();
     for alias in aliases {
-        match locate(alias) {
-            None => wrong.push(format!("`{alias}` is not there")),
-            Some(found) => match sha256_of(&found) {
-                Ok(hash) if hash == installed => {}
-                Ok(_) => wrong.push(format!(
+        let copies = locate(alias);
+        let mut lags = None;
+        let same = programs_of(&copies).find(|found| match sha256_of(found) {
+            Ok(hash) if hash == installed => true,
+            Ok(_) => {
+                lags.get_or_insert(format!(
                     "{} is another build than {}",
                     found.display(),
                     path.display()
-                )),
-                Err(why) => wrong.push(why),
-            },
+                ));
+                false
+            }
+            Err(why) => {
+                lags.get_or_insert(why);
+                false
+            }
+        });
+        match same {
+            Some(found) => before.extend(shadows(alias, &copies, found, version, machine)),
+            None => wrong.push(lags.unwrap_or_else(|| format!("`{alias}` is not there"))),
         }
     }
-    checks.push(if wrong.is_empty() {
-        pass(
-            "aliases",
-            format!("{} answer with the same build", aliases.join(", ")),
-        )
-    } else {
-        fail("aliases", "an alias lags behind".to_owned(), wrong)
-    });
+    if !aliases.is_empty() {
+        checks.push(if wrong.is_empty() {
+            pass(
+                "aliases",
+                format!("{} answer with the same build", aliases.join(", ")),
+            )
+        } else {
+            fail("aliases", "an alias lags behind".to_owned(), wrong)
+        });
+    }
+    checks.extend(before);
     checks
+}
+
+/// A file on the PATH, and the npm package it starts when it is npm's.
+struct Copy {
+    path: PathBuf,
+    npm: Option<String>,
+}
+
+impl Copy {
+    fn at(path: PathBuf) -> Copy {
+        let npm = npm_package(&path);
+        Copy { path, npm }
+    }
+}
+
+impl std::fmt::Display for Copy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.path.display())?;
+        match &self.npm {
+            Some(package) => write!(f, " of the npm package {package}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The copies that are programs, and not npm's way to one.
+fn programs_of(copies: &[Copy]) -> impl Iterator<Item = &Path> {
+    copies
+        .iter()
+        .filter(|copy| copy.npm.is_none())
+        .map(|copy| copy.path.as_path())
+}
+
+/// What `name` runs before it comes to the release's build at `installed`: a
+/// word for every copy ahead of it on the PATH, and what to do about one that
+/// is not this version.
+fn shadows(
+    name: &str,
+    copies: &[Copy],
+    installed: &Path,
+    version: &Version,
+    machine: &dyn Machine,
+) -> Vec<Check> {
+    copies
+        .iter()
+        .take_while(|copy| copy.path != installed)
+        .map(|copy| {
+            let said = machine.version(&copy.path);
+            let current = matches!(&said, Ok(text) if says_version(text, version));
+            if let (Some(package), true) = (&copy.npm, current) {
+                return pass(
+                    "first",
+                    format!(
+                        "`{name}` runs {} of {package}, which is {version} as well",
+                        copy.path.display()
+                    ),
+                );
+            }
+            let says = match said {
+                Ok(text) => format!("says `{text}`"),
+                Err(why) => why,
+            };
+            Check {
+                name: "first",
+                status: Status::Warn,
+                summary: format!("`{name}` runs {copy}, earlier on the PATH: it {says}"),
+                details: vec![match &copy.npm {
+                    Some(package) => format!("`npm i -g {package}@{version}` brings it up to date"),
+                    None => "take it off the PATH, or build it again".to_owned(),
+                }],
+            }
+        })
+        .collect()
+}
+
+/// More than any launcher npm or pnpm writes, and less than a program.
+const LAUNCHER_LIMIT: u64 = 16 * 1024;
+
+/// The npm package the command at `path` belongs to. npm puts a launcher of
+/// its own on the PATH, a script on Windows and a link elsewhere, and either
+/// one leads into `node_modules`.
+fn npm_package(path: &Path) -> Option<String> {
+    let leads = std::fs::canonicalize(path).ok()?;
+    if let Some(package) = package_in(&leads.to_string_lossy()) {
+        return Some(package);
+    }
+    if std::fs::metadata(&leads).ok()?.len() > LAUNCHER_LIMIT {
+        return None;
+    }
+    package_in(&String::from_utf8_lossy(&std::fs::read(&leads).ok()?))
+}
+
+/// The package after the last `node_modules` of a path, or of a script: pnpm's
+/// name the places modules are looked for first, and what they start last.
+fn package_in(text: &str) -> Option<String> {
+    let (_, inside) = text.rsplit_once("node_modules")?;
+    let mut parts = inside
+        .strip_prefix(['/', '\\'])?
+        .split(['/', '\\', '"', '\''])
+        .map(str::to_owned);
+    let first = parts.next().filter(|part| !part.is_empty())?;
+    if first.starts_with('@') {
+        return Some(format!("{first}/{}", parts.next()?));
+    }
+    Some(first)
 }
 
 /// Whether `--version` output names `version`: as a word of its own,
@@ -814,6 +975,44 @@ LIBC="$ARCH-unknown-linux-musl""#;
             ]
         );
         assert!(targets("the pc-unknown words of prose").is_empty());
+    }
+
+    /// npm's launcher as npm writes it on Windows, a pnpm one, and a link.
+    #[test]
+    fn a_launcher_of_npm_is_told_from_a_program() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("dirs");
+            std::fs::write(&path, text).expect("write");
+            path
+        };
+        let npm = write(
+            "demo.cmd",
+            "@ECHO off\r\nSETLOCAL\r\nCALL :find_dp0\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\demo-cli\\bin\\demo.js\" %*\r\n",
+        );
+        assert_eq!(npm_package(&npm).as_deref(), Some("demo-cli"));
+        let pnpm = write(
+            "demo",
+            "#!/bin/sh\nexport NODE_PATH=\"/p/node_modules/other/node_modules:/p/node_modules\"\nexec node \"$basedir/global/5/node_modules/@demo/cli/bin/demo.js\" \"$@\"\n",
+        );
+        assert_eq!(npm_package(&pnpm).as_deref(), Some("@demo/cli"));
+        assert_eq!(npm_package(&write("other.cmd", "@demo %*\r\n")), None);
+        // A program may carry the words, and is not a launcher.
+        let program = write("demo.exe", &"node_modules/x/".repeat(2000));
+        assert_eq!(npm_package(&program), None);
+        assert_eq!(npm_package(&dir.path().join("nothing")), None);
+
+        #[cfg(unix)]
+        {
+            let script = write(
+                "lib/node_modules/demo-cli/bin/demo.js",
+                "#!/usr/bin/env node\n",
+            );
+            let link = dir.path().join("linked");
+            std::os::unix::fs::symlink(script, &link).expect("link");
+            assert_eq!(npm_package(&link).as_deref(), Some("demo-cli"));
+        }
     }
 
     #[test]

@@ -2201,6 +2201,14 @@ impl Release {
             state.version
         );
         runner.say("install", &summary);
+        // The release is in place; what else runs under its name is the
+        // owner's to know now, and not in a report read some day.
+        for check in checks.iter().filter(|c| c.status == Status::Warn) {
+            runner.say("install", &check.summary);
+            for detail in &check.details {
+                runner.say("install", detail);
+            }
+        }
         report.mark("install", StepStatus::Done, summary, lines);
         Ok(true)
     }
