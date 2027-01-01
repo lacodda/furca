@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Hunk } from './generated/Hunk'
-import { changedLines, covered, cursorAt, hunkFrom, keptOver, moved, toggled, toHunk } from './line-cursor'
+import { changedLines, covered, cursorAt, ENTERED, hunkFrom, keptOver, moved, toggled, toHunk } from './line-cursor'
 import { NO_PICKS, pickedOf } from './picks'
 
 /** Lines 2 and 3 replaced by two new ones, and one line added after line 9. */
@@ -73,9 +73,35 @@ describe('the cursor over the changed lines', () => {
   })
 
   it('keeps its place in the walk when the change is read again with fewer lines', () => {
-    expect(keptOver({ at: 3, anchor: 1 }, 3)).toEqual({ at: 1, anchor: 1 })
-    expect(keptOver({ at: 4, anchor: 4 }, 2)).toEqual({ at: 1, anchor: 1 })
+    expect(keptOver({ at: 3, anchor: 1 }, 3)).toEqual({ at: 1, anchor: 1, landed: true })
+    expect(keptOver({ at: 4, anchor: 4 }, 2)).toEqual({ at: 1, anchor: 1, landed: true })
     expect(keptOver({ at: 0, anchor: 0 }, 0)).toBeNull()
+  })
+})
+
+describe('staging a change hunk by hunk', () => {
+  /** Three hunks of one added line each, and what is left once the first went. */
+  const added = (...lines: number[]): Hunk[] => lines.map((start) => ({ before: { start, count: 0 }, after: { start, count: 1 } }))
+  const before = changedLines(added(1, 5, 9))
+  const left = changedLines(added(5, 9))
+
+  it('takes each hunk in turn, none passed over once the one before it is gone', () => {
+    const first = toHunk(null, before.hunkOf, 1)
+    expect(first).toEqual({ at: 0, anchor: 0 })
+    // It is staged, and the file read again: the cursor is on the next one.
+    const kept = keptOver(first, left.places.length)
+    expect(covered(kept, left.places).after).toEqual(new Set([5]))
+    const second = toHunk(kept, left.hunkOf, 1)
+    expect(covered(second, left.places).after).toEqual(new Set([5]))
+    // Taken and left where it is, it is passed by the next jump.
+    expect(covered(toHunk(second, left.hunkOf, 1), left.places).after).toEqual(new Set([9]))
+  })
+
+  it('takes the first hunk of a change just gone into, and a step of a line counts as moving', () => {
+    expect(toHunk(ENTERED, before.hunkOf, 1)).toEqual({ at: 0, anchor: 0 })
+    const stepped = moved(ENTERED, before.places.length, 1, false)
+    expect(toHunk(stepped, before.hunkOf, 1)).toEqual({ at: 2, anchor: 2 })
+    expect(toHunk({ at: 2, anchor: 2, landed: true }, before.hunkOf, -1)).toEqual({ at: 1, anchor: 1 })
   })
 })
 

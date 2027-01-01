@@ -28,7 +28,15 @@ export interface Place {
 export interface Cursor {
   at: number
   anchor: number
+  /** Put here, not brought by a key: on the first line as the focus came in, or
+   * on what is next once the lines before it were staged. The hunk it stands
+   * in has not been taken yet, so a jump forward takes that one and does not
+   * pass over it. */
+  landed?: true
 }
+
+/** The cursor a change just gone into has: on its first line. */
+export const ENTERED: Cursor = { at: 0, anchor: 0, landed: true }
 
 /** Every changed line of `hunks`, in the order the cursor walks them, with the
  * hunk each is in. */
@@ -60,12 +68,13 @@ export function moved(cursor: Cursor | null, count: number, step: 1 | -1, extend
 
 /** The cursor on the whole of the next hunk (`step` 1) or the one before
  * (-1): the cursor at its first line, the range to its last. From no cursor,
- * the first hunk. */
+ * the first hunk; from one that landed in a hunk, that hunk. */
 export function toHunk(cursor: Cursor | null, hunkOf: readonly number[], step: 1 | -1): Cursor | null {
   if (hunkOf.length === 0) return null
   const hunks = hunkOf[hunkOf.length - 1]! + 1
   const from = cursor === null ? (step === 1 ? -1 : hunks) : hunkOf[cursor.at]!
-  const hunk = Math.min(Math.max(from + step, 0), hunks - 1)
+  const next = cursor?.landed === true && step === 1 ? from : from + step
+  const hunk = Math.min(Math.max(next, 0), hunks - 1)
   const first = hunkOf.indexOf(hunk)
   const last = hunkOf.lastIndexOf(hunk)
   return { at: first, anchor: last }
@@ -113,7 +122,7 @@ export function cursorAt(places: readonly Place[], place: Place): Cursor | null 
 export function keptOver(cursor: Cursor | null, count: number): Cursor | null {
   if (cursor === null || count === 0) return null
   const at = clamp(Math.min(cursor.at, cursor.anchor), count)
-  return { at, anchor: at }
+  return { at, anchor: at, landed: true }
 }
 
 /** Where a reader on `line` of `side` goes for the next hunk (`step` 1) or the

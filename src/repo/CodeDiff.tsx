@@ -20,7 +20,7 @@ import type { Hunk } from '@/lib/generated/Hunk'
 import { hunkChanges, refine } from '@/lib/changes'
 import { bound } from '@/lib/keys'
 import { markStep } from '@/lib/details'
-import { changedLines, covered, cursorAt, hunkFrom, keptOver, moved, toggled, toHunk, type Cursor, type Place } from '@/lib/line-cursor'
+import { changedLines, covered, cursorAt, ENTERED, hunkFrom, keptOver, moved, toggled, toHunk, type Cursor, type Place } from '@/lib/line-cursor'
 import { isChanged, NO_PICKS, pickCount, setLines, type Picks, type Side } from '@/lib/picks'
 import { baseTheme, furcaHighlight, languageOf, styleNonce } from './editor'
 
@@ -776,7 +776,7 @@ export default function CodeDiff({
       // lands where it pressed, or nowhere, and must not scroll away.
       onFocus={(event) => {
         if (event.target !== event.currentTarget || !event.currentTarget.matches(':focus-visible')) return
-        if (pickable && cursor === null && places.length > 0) moveCursor({ at: 0, anchor: 0 })
+        if (pickable && cursor === null && places.length > 0) moveCursor(ENTERED)
       }}
       className="furca-diff h-full min-h-0 overflow-hidden"
     />
