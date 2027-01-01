@@ -1,0 +1,46 @@
+[package]
+name = "lacodda-update"
+# Its own version, not furca's: a crate the line's other products take must not
+# make them move because furca shipped (docs/adr/0033).
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Updates for a Tauri window: whether a newer version is out on the channel somebody chose, what it brings, and putting it in place on a press"
+authors = ["Kirill Lakhtachev <lahtachev@gmail.com>"]
+license = "MIT"
+repository = "https://github.com/lacodda/furca"
+homepage = "https://github.com/lacodda/furca/tree/main/crates/lacodda-update"
+documentation = "https://docs.rs/lacodda-update"
+readme = "README.md"
+keywords = ["tauri", "updater", "update", "channels", "desktop"]
+categories = ["gui"]
+
+[features]
+# The types a window is given, for a program that generates its TypeScript.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+# Asks which release is the newest. The updater's own client, and its TLS:
+# rustls comes without a provider there and has to be given one.
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# Which version is later, with early builds among them.
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.13", default-features = false }
+# The installer brought down, held to its signature and run, on all three
+# systems. Without the archives it can also unpack: a bundle of the line is a
+# setup, an AppImage or a macOS app.
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls", "system-proxy"] }
+thiserror = "2"
+ts-rs = { version = "12", optional = true }
+
+[dev-dependencies]
+# Writes what this crate reads; the two are held to each other by a test. By path
+# alone: what is published does not carry it.
+furca-release = { path = "../furca-release" }
+tempfile = "3"
+
+[lints]
+workspace = true
