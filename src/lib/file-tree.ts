@@ -42,6 +42,29 @@ export function activeRow(indexes: ReadonlyMap<string, number>, cursor: string |
   return indexOf(cursor) ?? indexOf(selected) ?? (indexes.size > 0 ? 0 : -1)
 }
 
+/**
+ * The row that takes the keyboard when the one it was on has left the tree -
+ * staged, thrown away: the next one down in the same list, or the last above
+ * it, so that a list is gone down with one key. A file gives way to a file: a
+ * folder's own row moves everything under it, which is not what the same key
+ * pressed again should do. Failing that the nearest row above, a folder's or the
+ * list's own; `undefined` when none of them is left.
+ */
+export function survivor(before: readonly TreeRow[], id: string, left: ReadonlyMap<string, number>): string | undefined {
+  const at = before.findIndex((row) => row.node.id === id)
+  const was = before[at]
+  if (was === undefined) return undefined
+  // A list is the rows under one at the root.
+  let from = at
+  while (from > 0 && before[from]!.depth > 0) from -= 1
+  let to = at + 1
+  while (to < before.length && before[to]!.depth > 0) to += 1
+  const file = !isBranch(was.node)
+  const stays = (row: TreeRow) => left.has(row.node.id) && !(file && isBranch(row.node))
+  const beside = before.slice(at, to).find(stays) ?? before.slice(from + 1, at).findLast(stays)
+  return (beside ?? before.slice(0, at).findLast((row) => left.has(row.node.id)))?.node.id
+}
+
 /** The rows to draw: the ones in view and a few beyond each edge, and the row
  * the keyboard is on wherever it is, because `aria-activedescendant` has to name
  * something in the DOM after the wheel has scrolled away from it. */

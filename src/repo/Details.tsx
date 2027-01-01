@@ -8,11 +8,10 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Spinner } from '@/components/ui/spinner'
 import { Splitter, SplitterHandle, SplitterPane } from '@/components/ui/splitter'
-import { fileTree, folderIds } from '@/lib/changes'
+import { filesInTree, fileTree, folderIds, type FileNode } from '@/lib/changes'
 import { useDetails } from '@/lib/details'
 import { openFile as openFileView } from '@/lib/file-view'
 import type { Details as Read } from '@/lib/generated/Details'
-import type { FileChange } from '@/lib/generated/FileChange'
 import type { Layout } from '@/lib/generated/Layout'
 import { short } from '@/lib/names'
 import { DiffPane } from './DiffPane'
@@ -115,9 +114,11 @@ function Opened({
 }) {
   const { t } = useTranslation()
   const files = details.changes.files
-  const [chosen, setChosen] = useState<string | undefined>(
-    () => openFile.get(keyOf(path, details.commit.id)) ?? files[0]?.path,
-  )
+  const tree = useMemo(() => fileTree(files), [files])
+  // The first row, and not git's first file: that one is often the last row,
+  // and a long list would open scrolled to its end.
+  const [first] = useMemo(() => filesInTree(tree), [tree])
+  const [chosen, setChosen] = useState<string | undefined>(() => openFile.get(keyOf(path, details.commit.id)) ?? first?.path)
   // A file asked for while the commit is on show: the palette opened it.
   const ask = useSyncExternalStore(subscribeAsks, () => asks)
   const [seenAsk, setSeenAsk] = useState(ask)
@@ -126,7 +127,7 @@ function Opened({
     const wanted = openFile.get(keyOf(path, details.commit.id))
     if (wanted !== undefined && wanted !== chosen) setChosen(wanted)
   }
-  const file = files.find((candidate) => candidate.path === chosen) ?? files[0] ?? null
+  const file = files.find((candidate) => candidate.path === chosen) ?? first ?? null
   const stash = useStashEntry(path, details.commit.id)
   const choose = (next: string) => {
     openFile.set(keyOf(path, details.commit.id), next)
@@ -147,7 +148,7 @@ function Opened({
           className="min-h-0 flex-1 border-t border-line"
         >
           <SplitterPane min={15} max={60}>
-            <ChangedFiles files={files} chosen={file?.path} onChoose={choose} />
+            <ChangedFiles tree={tree} chosen={file?.path} onChoose={choose} />
           </SplitterPane>
           <SplitterHandle label={t('details.resizeFiles')} className={GRAB_ON_THE_LIST} />
           <SplitterPane min={30}>
@@ -234,16 +235,15 @@ function Header({ details, onJump }: { details: Read; onJump: (commit: string) =
 
 /** The files a commit changed, as a tree of folders. */
 function ChangedFiles({
-  files,
+  tree,
   chosen,
   onChoose,
 }: {
-  files: readonly FileChange[]
+  tree: readonly FileNode[]
   chosen: string | undefined
   onChoose: (path: string) => void
 }) {
   const { t } = useTranslation()
-  const tree = useMemo(() => fileTree(files), [files])
   const nodes = useMemo(() => fileNodes(tree), [tree])
   const [open, setOpen] = useState<Set<string>>(() => new Set(folderIds(tree).map((id) => `d:${id}`)))
   return (

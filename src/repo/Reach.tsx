@@ -208,7 +208,7 @@ function Split({
       </Button>
       <Menu>
         <MenuTrigger
-          render={<Button variant="ghost" size="icon-sm" className="w-5 rounded-l-none" aria-label={more} title={more} disabled={moreDisabled} />}
+          render={<Button variant="ghost" size="sm" className="w-5 rounded-l-none px-0" aria-label={more} title={more} disabled={moreDisabled} />}
         >
           <ChevronDown aria-hidden />
         </MenuTrigger>

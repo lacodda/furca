@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { visibleRows, type TreeNode, type TreeRow } from '@/components/ui/tree-rows'
-import { actionFor, activeRow, placesOf, ROW_HEIGHT, rowsToDraw, scrollToShow, TREE_PADDING } from './file-tree'
+import { actionFor, activeRow, placesOf, ROW_HEIGHT, rowsToDraw, scrollToShow, survivor, TREE_PADDING } from './file-tree'
 
 const leaf = (id: string): TreeNode => ({ id, label: id })
 const folder = (id: string, children: TreeNode[]): TreeNode => ({ id, label: id, children })
@@ -139,6 +139,43 @@ describe('the row the keyboard is on', () => {
     expect(activeRow(indexes, 'gone', 'gone too')).toBe(0)
     expect(activeRow(indexes, undefined, undefined)).toBe(0)
     expect(activeRow(new Map(), undefined, undefined)).toBe(-1)
+  })
+})
+
+describe('the row that takes the keyboard once its own has gone', () => {
+  const lists = [
+    folder('staged', [leaf('s:z')]),
+    folder('unstaged', [folder('src', [leaf('a'), leaf('b')]), folder('tools', [leaf('c')]), leaf('readme')]),
+    folder('untracked', [leaf('n')]),
+  ]
+  const before = visibleRows(lists, new Set(['staged', 'unstaged', 'src', 'tools', 'untracked']))
+  const after = (id: string, ...gone: string[]) => {
+    const rows = before.map((row) => row.node.id).filter((each) => each !== id && !gone.includes(each))
+    return survivor(before, id, new Map(rows.map((each, index) => [each, index])))
+  }
+
+  it('is the next file down the list, past the folders', () => {
+    expect(after('a')).toBe('b')
+    expect(after('b')).toBe('c')
+    expect(after('c', 'tools')).toBe('readme')
+  })
+
+  it('is the last file above at the end of the list, not the next list', () => {
+    expect(after('readme')).toBe('c')
+  })
+
+  it('is the next row after a folder that moved with all it holds', () => {
+    expect(after('src', 'a', 'b')).toBe('tools')
+  })
+
+  it('is the folder above when no file is left in the list', () => {
+    expect(after('b', 'a', 'c', 'readme')).toBe('src')
+  })
+
+  it('is above the list once the whole list has gone, and nothing when all has', () => {
+    expect(after('unstaged', 'src', 'a', 'b', 'tools', 'c', 'readme')).toBe('s:z')
+    expect(survivor(before, 'a', new Map())).toBeUndefined()
+    expect(survivor(before, 'never', new Map([['a', 0]]))).toBeUndefined()
   })
 })
 

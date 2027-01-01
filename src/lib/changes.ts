@@ -34,6 +34,12 @@ export function fileTree(files: readonly FileChange[]): FileNode[] {
   return nameTree(files, (file) => file.path).map(compact)
 }
 
+/** The files of a tree from its first row to its last: the order a person goes
+ * down, where git's own puts `README.md` before the folders. */
+export function filesInTree(nodes: readonly FileNode[]): FileChange[] {
+  return nodes.flatMap((node) => [...(node.file === undefined ? [] : [node.file]), ...filesInTree(node.children)])
+}
+
 /** Every folder of a tree, so all of them can start open. */
 export function folderIds(nodes: readonly FileNode[]): string[] {
   return nodes.flatMap((node) => (node.children.length > 0 ? [node.id, ...folderIds(node.children)] : []))

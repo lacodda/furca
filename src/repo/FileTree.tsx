@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { cn } from 'dowel-ui'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { isBranch, visibleRows, type TreeNode } from '@/components/ui/tree-rows'
-import { actionFor, activeRow, placesOf, ROW_HEIGHT, rowsToDraw, scrollToShow, TREE_PADDING } from '@/lib/file-tree'
+import { actionFor, activeRow, placesOf, ROW_HEIGHT, rowsToDraw, scrollToShow, survivor, TREE_PADDING } from '@/lib/file-tree'
 import { useScrollBox } from './useScrollBox'
 
 export interface FileTreeProps {
@@ -36,17 +36,20 @@ export function FileTree({ label, nodes, open, onOpenChange, selected, onSelect,
   const { viewport, scrollTop, viewportHeight, scrollTo } = useScrollBox()
   const [cursor, setCursor] = useState<string | undefined>(undefined)
 
-  // A row chosen from outside takes the cursor with it, so the arrows go on from
-  // what is open. Chosen here, by click or Enter, the cursor is on it already.
-  const [chosen, setChosen] = useState(selected)
-  if (chosen !== selected) {
-    setChosen(selected)
-    setCursor(undefined)
-  }
-
   const rows = useMemo(() => visibleRows(nodes, open), [nodes, open])
   const indexes = useMemo(() => new Map(rows.map((row, index) => [row.node.id, index])), [rows])
   const places = useMemo(() => placesOf(rows), [rows])
+
+  // A row chosen from outside takes the cursor with it, so the arrows go on from
+  // what is open. Chosen here, by click or Enter, the cursor is on it already.
+  // A row that has gone - staged, thrown away - leaves the cursor in its place.
+  const [seen, setSeen] = useState({ rows, selected })
+  if (seen.rows !== rows || seen.selected !== selected) {
+    setSeen({ rows, selected })
+    const on = cursor ?? seen.selected
+    if (seen.selected !== selected && selected !== undefined && indexes.has(selected)) setCursor(undefined)
+    else if (on !== undefined && !indexes.has(on)) setCursor(survivor(seen.rows, on, indexes))
+  }
   const active = activeRow(indexes, cursor, selected)
 
   const reveal = (index: number) => {

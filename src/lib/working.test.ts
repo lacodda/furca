@@ -82,6 +82,7 @@ describe('the row to show', () => {
     expect(rowToShow(status({ unstaged: ['b'], staged: ['a'] }), null)).toEqual({ area: 'staged', path: 'a' })
     expect(rowToShow(status({ unstaged: ['b'] }, ['c']), null)).toEqual({ area: 'conflicted', path: 'c' })
     expect(rowToShow(status({ untracked: ['n'] }), null)).toEqual({ area: 'untracked', path: 'n' })
+    expect(rowToShow(status({ unstaged: ['README.md', 'src/a'] }), null)).toEqual({ area: 'unstaged', path: 'src/a' })
   })
 
   it('is nothing on a clean tree', () => {
@@ -93,17 +94,26 @@ describe('the row to show', () => {
     expect(rowToShow(status({ unstaged: ['a', 'b'], staged: ['c'] }), chosen)).toBe(chosen)
   })
 
-  it('follows a file that moved to another list', () => {
-    const chosen = { area: 'unstaged', path: 'b' } as const
-    expect(rowToShow(status({ staged: ['b'], unstaged: ['a'] }), chosen)).toEqual({ area: 'staged', path: 'b' })
-  })
-
-  it('keeps its place in the list when the file has gone from all of them', () => {
+  it('goes down the list when the file has left it, staged or thrown away', () => {
     const before = status({ unstaged: ['a', 'b', 'c'] })
     const chosen = { area: 'unstaged', path: 'b' } as const
     expect(rowToShow(status({ unstaged: ['a', 'c'] }), chosen, before)).toEqual({ area: 'unstaged', path: 'c' })
+    expect(rowToShow(status({ staged: ['b'], unstaged: ['a', 'c'] }), chosen, before)).toEqual({ area: 'unstaged', path: 'c' })
     const last = { area: 'unstaged', path: 'c' } as const
-    expect(rowToShow(status({ unstaged: ['a', 'b'] }), last, before)).toEqual({ area: 'unstaged', path: 'b' })
+    expect(rowToShow(status({ staged: ['c'], unstaged: ['a', 'b'] }), last, before)).toEqual({ area: 'unstaged', path: 'b' })
+  })
+
+  it('goes down it as it is drawn, past what left with the file', () => {
+    const before = status({ unstaged: ['README.md', 'src/a', 'src/b', 'tools/c'] })
+    const chosen = { area: 'unstaged', path: 'src/a' } as const
+    expect(rowToShow(status({ unstaged: ['README.md', 'tools/c'] }), chosen, before)).toEqual({ area: 'unstaged', path: 'tools/c' })
+    const last = { area: 'unstaged', path: 'README.md' } as const
+    expect(rowToShow(status({ unstaged: ['src/a', 'src/b', 'tools/c'] }), last, before)).toEqual({ area: 'unstaged', path: 'tools/c' })
+  })
+
+  it('follows the file to another list when its own has emptied', () => {
+    const chosen = { area: 'unstaged', path: 'b' } as const
+    expect(rowToShow(status({ staged: ['a', 'b'] }), chosen, status({ staged: ['a'], unstaged: ['b'] }))).toEqual({ area: 'staged', path: 'b' })
   })
 
   it('goes to another list when its own has emptied', () => {

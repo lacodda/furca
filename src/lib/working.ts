@@ -7,6 +7,7 @@ import type { List } from './generated/List'
 import type { Status } from './generated/Status'
 import type { Warning } from './generated/Warning'
 import type { WorkingCopy } from './generated/WorkingCopy'
+import { filesInTree, fileTree } from './changes'
 import { markStep } from './measured'
 
 /*
@@ -71,32 +72,37 @@ export interface Chosen {
  * the commit would hold, what it would not. */
 const AREAS = ['conflicted', 'staged', 'unstaged', 'untracked'] as const
 
-function rowsOf(status: Status, area: Area): readonly (FileChange | Conflicted)[] {
-  return status[area]
+/** The paths of one list, from its first row to its last. */
+function rowsOf(status: Status, area: Area): string[] {
+  const rows: readonly (FileChange | Conflicted)[] = area === 'conflicted' ? status.conflicted : filesInTree(fileTree(status[area]))
+  return rows.map((row) => row.path)
 }
 
 /**
  * The row to show, given the one that was chosen: it stays while it is there.
- * Once it has gone - staged, reverted, deleted - the row now in its place in
- * the same list takes over, so working down a list keeps one's place; then
- * the same file in another list, which is where staging moved it to; then the
- * first row of all. `null` when the working copy is clean.
+ * Once it has gone - staged, reverted, deleted - the next one down in the same
+ * list takes over, or the last above it, so that working down a list keeps
+ * one's place; then, when nothing is left there, the same file in another
+ * list, which is where staging moved it to; then the first row of all. `null`
+ * when the working copy is clean.
  */
 export function rowToShow(status: Status, chosen: Chosen | null, before: Status | null = null): Chosen | null {
   if (chosen !== null) {
-    const rows = rowsOf(status, chosen.area)
-    if (rows.some((row) => row.path === chosen.path)) return chosen
-    const elsewhere = AREAS.find((area) => rowsOf(status, area).some((row) => row.path === chosen.path))
-    if (elsewhere !== undefined) return { area: elsewhere, path: chosen.path }
-    if (rows.length > 0) {
-      const at = before === null ? 0 : rowsOf(before, chosen.area).findIndex((row) => row.path === chosen.path)
-      const place = rows[Math.min(Math.max(at, 0), rows.length - 1)]
-      if (place !== undefined) return { area: chosen.area, path: place.path }
+    if (status[chosen.area].some((row) => row.path === chosen.path)) return chosen
+    const left = new Set(status[chosen.area].map((row) => row.path))
+    if (before !== null && left.size > 0) {
+      const were = rowsOf(before, chosen.area)
+      const at = were.indexOf(chosen.path)
+      const stays = (path: string) => left.has(path)
+      const next = at === -1 ? undefined : (were.slice(at).find(stays) ?? were.slice(0, at).findLast(stays))
+      if (next !== undefined) return { area: chosen.area, path: next }
     }
+    const elsewhere = AREAS.find((area) => status[area].some((row) => row.path === chosen.path))
+    if (elsewhere !== undefined) return { area: elsewhere, path: chosen.path }
   }
   for (const area of AREAS) {
     const first = rowsOf(status, area)[0]
-    if (first !== undefined) return { area, path: first.path }
+    if (first !== undefined) return { area, path: first }
   }
   return null
 }

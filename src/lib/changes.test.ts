@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { FileChange } from './generated/FileChange'
 import type { Hunk } from './generated/Hunk'
 import type { Side } from './generated/Side'
-import { drawsTheSame, endingsChange, fileTree, folderIds, hunkChanges, isRawBinary, refine, sizeText, storedAs, type CharChange } from './changes'
+import { drawsTheSame, endingsChange, filesInTree, fileTree, folderIds, hunkChanges, isRawBinary, refine, sizeText, storedAs, type CharChange } from './changes'
 
 const text = (size: number, endings: 'lf' | 'crlf' = 'lf'): Side => ({
   id: 'a'.repeat(40),
@@ -66,6 +66,11 @@ describe('fileTree', () => {
     const tree = fileTree([change('src/a.ts'), change('src/deep/er/b.ts')])
     expect(tree.map((node) => node.label)).toEqual(['src'])
     expect(tree[0]!.children.map((node) => node.label)).toEqual(['deep/er', 'a.ts'])
+  })
+
+  it('lists its files as they are drawn, folders before the files beside them', () => {
+    const tree = fileTree([change('README.md'), change('src/a.ts'), change('src/deep/er/b.ts'), change('tools/c.ts')])
+    expect(filesInTree(tree).map((file) => file.path)).toEqual(['src/deep/er/b.ts', 'src/a.ts', 'tools/c.ts', 'README.md'])
   })
 })
 
