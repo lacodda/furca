@@ -486,7 +486,7 @@ $ furca release run --json
 Lists are shortened here to one entry each. With `--json` the gate's own
 output goes to standard error, so standard output stays one document.
 
-The window runs the same engine: see [Releasing](/furca/guides/the-window/#releasing).
+The window runs the same engine: see [Releasing](/furca/guides/releasing/#from-the-window).
 
 | Field | Meaning |
 | --- | --- |

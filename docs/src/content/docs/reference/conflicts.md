@@ -87,6 +87,13 @@ With a path, the conflict whole:
 `0` when nothing is in conflict; `1` when something is; `2` when the path is not in
 conflict, or the repository cannot be read.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [resolve](/furca/reference/resolve/) - settles a file and stages it.

@@ -32,3 +32,10 @@ the revert made.
 
 `0` when every commit was reverted; `1` when it stopped halfway; `2` when furca or
 git refused and nothing moved.
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |

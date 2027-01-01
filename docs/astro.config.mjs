@@ -6,6 +6,11 @@ import starlight from '@astrojs/starlight';
 export default defineConfig({
 	site: 'https://lacodda.github.io',
 	base: '/furca',
+	// Pages that moved: an address once published goes on answering.
+	redirects: {
+		'/guides/the-engine': '/furca/concepts/the-engine/',
+		'/concepts/hybrid-engine': '/furca/concepts/the-engine/',
+	},
 	vite: {
 		build: {
 			rolldownOptions: {
@@ -45,16 +50,50 @@ export default defineConfig({
 			sidebar: [
 				{ label: 'Getting Started', slug: 'getting-started' },
 				{
-					label: 'Concepts',
-					items: [{ autogenerate: { directory: 'concepts' } }],
-				},
-				{
 					label: 'Guides',
-					items: [{ autogenerate: { directory: 'guides' } }],
+					items: [
+						'guides/the-window',
+						'guides/reading-the-history',
+						'guides/changes-and-commits',
+						'guides/branches-and-remotes',
+						'guides/merging-and-rebasing',
+						'guides/releasing',
+						'guides/the-keyboard',
+					],
 				},
 				{
 					label: 'Reference',
-					items: [{ autogenerate: { directory: 'reference' } }],
+					items: [
+						'reference/every-command',
+						{
+							label: 'Looking',
+							items: ['reference/status', 'reference/log', 'reference/show', 'reference/diff', 'reference/blame', 'reference/refs', 'reference/line'],
+						},
+						{
+							label: 'Branches and worktrees',
+							items: ['reference/branch', 'reference/checkout', 'reference/tag', 'reference/start', 'reference/worktree', 'reference/submodule'],
+						},
+						{
+							label: 'Remotes and CI',
+							items: ['reference/fetch', 'reference/pull', 'reference/push', 'reference/remote', 'reference/checks'],
+						},
+						{
+							label: 'Bringing work together',
+							items: ['reference/merge', 'reference/cherry-pick', 'reference/revert', 'reference/conflicts', 'reference/resolve', 'reference/continue', 'reference/abort'],
+						},
+						{
+							label: 'Putting commits in order',
+							items: ['reference/rebase', 'reference/squash', 'reference/absorb', 'reference/doctor', 'reference/message'],
+						},
+						{
+							label: 'Releases and assistants',
+							items: ['reference/release', 'reference/mcp'],
+						},
+					],
+				},
+				{
+					label: 'Concepts',
+					items: ['concepts/the-engine', 'concepts/budgets'],
 				},
 			],
 		}),

@@ -97,6 +97,14 @@ $ furca tag delete reviewed --all-remotes --json
 
 `0` when every remote took it; `2` when one refused, or git refused here.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-m, --message <MESSAGE>` | With `create`: the message of an annotated tag, which a push of its branch takes along. |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [branch](/furca/reference/branch/) - the other names in the history.

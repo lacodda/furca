@@ -27,6 +27,13 @@ The same shape as [`merge`](/furca/reference/merge/#json); `operation` is `null`
 
 `0` when it was aborted; `2` when there was nothing to abort, or git refused.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [continue](/furca/reference/continue/) - goes on instead, once nothing is in conflict.

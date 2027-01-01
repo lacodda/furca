@@ -85,6 +85,13 @@ was on as `from` - `null` when it was not checked out - and `to`.
 
 `0` when it was done; `2` when git or furca refused.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [status](/furca/reference/status/) - a submodule on another commit is a change of the repository.

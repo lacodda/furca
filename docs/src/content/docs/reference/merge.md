@@ -77,6 +77,13 @@ $ furca merge feature/retry --json
 `0` when the merge is done; `1` when it stopped halfway; `2` when furca or git
 refused and nothing moved.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [conflicts](/furca/reference/conflicts/) - what is left to resolve, and one file's conflicting blocks.

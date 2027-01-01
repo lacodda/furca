@@ -53,7 +53,7 @@ with: after an update, start the client again.
 | `conflicts` | `repo`, `path` | [`furca conflicts --json`](/furca/reference/conflicts/): what is unresolved and what is halfway; with `path`, the sides of that file and its conflicting blocks. |
 | `line` | `paths` | [`furca line --json`](/furca/reference/line/): where several repositories stand - paths, patterns such as `DIR/*`, or the ones your [rigger](https://lacodda.github.io/rigger/) record keeps. |
 | `checks` | `repo`, `revision` | [`furca checks --json`](/furca/reference/checks/): how CI ended for a commit, why each run that failed did, and whether it is green. It asks the forge. |
-| `release_plan` | `repo` | [`furca release plan --json`](/furca/reference/release/#plan): the next number and why, its changelog, and what stands in its way. It asks the package registries. |
+| `release_plan` | `repo` | [`furca release plan --json`](/furca/reference/release/#the-plan-as-json): the next number and why, its changelog, and what stands in its way. It asks the package registries. |
 
 `diff` and `blame` give 1500 lines unless `lines` says another number, and end with
 how many are left and how to ask for them: an answer cut without a word is taken for

@@ -65,6 +65,13 @@ $ furca checkout main --json
 
 `0` when `HEAD` moved; `2` when furca or git refused.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [branch](/furca/reference/branch/) - makes, renames and deletes branches, and sets what they follow.

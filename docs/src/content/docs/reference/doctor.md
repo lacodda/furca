@@ -9,7 +9,7 @@ furca doctor [-C PATH] [--json]
 
 Reads what is staged and says what is worth a word before it becomes history.
 Nothing is refused and nothing is changed: each of these can be what you meant.
-The composer in the [window](/furca/guides/the-window/#committing) shows the same
+The composer in the [window](/furca/guides/changes-and-commits/#committing) shows the same
 words as you stage.
 
 ```console
@@ -42,3 +42,10 @@ $ furca doctor --json
 
 `before` is `null` for a new file; `size` is in bytes; line endings are `lf`,
 `crlf` or `mixed`.
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |

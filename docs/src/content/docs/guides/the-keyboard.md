@@ -49,7 +49,7 @@ thing in both.
 | <kbd>Ctrl</kbd> and an arrow | Take the whole of the next hunk, or the one before - from the list of files as well, which is the short way in. |
 | <kbd>Space</kbd> | Pick the lines under the cursor - or let them go, when all of them are picked. |
 | <kbd>Enter</kbd> | Stage the picked lines - unstage them, in **Staged** - or, with none picked, the lines under the cursor. |
-| <kbd>A</kbd> | [Absorb](/furca/guides/the-window/#rebasing-squashing-and-absorbing) the same lines into a commit already made, once the window has asked which. |
+| <kbd>A</kbd> | [Absorb](/furca/guides/merging-and-rebasing/#rebasing-squashing-and-absorbing) the same lines into a commit already made, once the window has asked which. |
 | <kbd>Delete</kbd> | Discard the same lines, once the window has asked. |
 | <kbd>Esc</kbd> | Let the picked lines go. |
 
@@ -59,7 +59,7 @@ in the walk, so the next line is the one under it: <kbd>Enter</kbd>,
 <kbd>Ctrl</kbd>+<kbd>↓</kbd> then <kbd>Enter</kbd> stages it hunk by hunk.
 <kbd>Ctrl</kbd>+<kbd>L</kbd> goes back to the list of files, and
 <kbd>Ctrl</kbd>+<kbd>G</kbd> on to the commit's subject. The
-lines go to git as the [mouse's picks do](/furca/guides/the-window/#lines).
+lines go to git as the [mouse's picks do](/furca/guides/changes-and-commits/#lines).
 
 The change of a file in a commit is only read, so there is nothing to pick in it
 and its text takes a caret instead. <kbd>Ctrl</kbd>+<kbd>↓</kbd> and
@@ -200,6 +200,6 @@ key: they are run from the palette, or from the left column's menu.
 
 The search field, the commit form and the dialogs keep the keys they have:
 <kbd>Enter</kbd> and <kbd>Shift</kbd>+<kbd>Enter</kbd> step through the matches of
-a search, and <kbd>Esc</kbd> ends it, as [the window's guide](/furca/guides/the-window/#searching)
+a search, and <kbd>Esc</kbd> ends it, as [the window's guide](/furca/guides/reading-the-history/#searching)
 says. See
 [ADR 0025](https://github.com/lacodda/furca/blob/main/docs/adr/0025-one-table-of-keys-and-a-palette-over-it.md).

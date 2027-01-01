@@ -37,7 +37,7 @@ The exit status is 1 for anything against the convention and 0 otherwise, so a
 furca message check "$1"
 ```
 
-The [window's composer](/furca/guides/the-window/#committing) asks the same
+The [window's composer](/furca/guides/changes-and-commits/#committing) asks the same
 function, and then asks your hook: a rule you keep in a `commit-msg` hook is heard
 as you type, in the hook's own words, without a second copy of it anywhere.
 

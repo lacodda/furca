@@ -62,6 +62,13 @@ conflicting block was taken from, for `blocks`; `left` the paths still in confli
 `0` when the file is resolved and staged; `2` when it is not in conflict, still holds
 markers, or git refused.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [conflicts](/furca/reference/conflicts/) - what is left, and one file's conflicting blocks.

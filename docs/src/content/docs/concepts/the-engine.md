@@ -1,16 +1,20 @@
 ---
 title: The engine
-description: How furca splits reads and mutations between gitoxide and the system git.
+description: Why furca reads through gitoxide and changes a repository through your own git, and how the window, the command and the MCP server stand on the same core.
 ---
 
-Furca's engine, `furca-core`, reads a repository in-process through
-[gitoxide](https://github.com/GitoxideLabs/gitoxide) and performs mutations
-through the system `git` CLI. See
+Furca does not pick one strategy for every git operation. Reads - log, status, diff,
+blame, refs - run in-process through
+[gitoxide](https://github.com/GitoxideLabs/gitoxide), because a read cannot corrupt a
+repository and its speed is felt on every interaction. Mutations - commit, merge,
+rebase, push, pull, stash - run through the system `git`, because their correctness
+depends on the hooks, credential helpers, LFS filters and commit signing already
+configured on the machine. See
 [ADR 0001](https://github.com/lacodda/furca/blob/main/docs/adr/0001-hybrid-git-engine.md)
 for why the split falls where it does.
 
-The same engine is exposed through three doors — the desktop app, the `furca`
-CLI, and the [MCP server](/furca/reference/mcp/) — each a thin wrapper with no logic of its
+The same engine is exposed through three doors - the desktop app, the `furca`
+CLI, and the [MCP server](/furca/reference/mcp/) - each a thin wrapper with no logic of its
 own. See
 [ADR 0002](https://github.com/lacodda/furca/blob/main/docs/adr/0002-one-core-three-doors.md).
 
@@ -37,6 +41,6 @@ for which number a release takes and what the branch `next` puts out,
 Everything that changes a repository or talks to a remote - a commit, a tag,
 a push, asking a remote for a reference - runs the system `git` through one
 door, `Repository::git()`. Each run goes into the repository's command log,
-which is what a release report lists and what the window's console will show.
+which is what a release report lists and what the window's [console](/furca/guides/the-window/#the-console) shows.
 The door runs `git` without a terminal to answer prompts: a credential that
 is missing fails at once instead of waiting for input nobody gives.

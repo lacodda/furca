@@ -40,7 +40,7 @@ furca: 1058da2 does not take this change: replaying it there stopped at a confli
 the branch's upstream has already is rewritten like any other: the next push has to
 be [`--force-with-lease`](/furca/reference/push/). The window absorbs a single hunk,
 or the lines you pick, and leaves everything else staged as it was: see
-[the window](/furca/guides/the-window/#rebasing-squashing-and-absorbing).
+[the window](/furca/guides/merging-and-rebasing/#rebasing-squashing-and-absorbing).
 
 ## JSON
 
@@ -51,3 +51,10 @@ were rewritten - the one that took the change, and each one after it.
 
 `0` when the change is in the commit; `2` when furca or git refused and nothing
 moved.
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |

@@ -112,6 +112,13 @@ $ furca worktree add feature/login --from main --json
 there or is checked out elsewhere, a worktree that holds what is nowhere else,
 a directory in use.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [start](/furca/reference/start/) - a branch and its worktree in one step.

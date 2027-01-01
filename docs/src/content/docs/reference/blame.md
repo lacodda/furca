@@ -54,7 +54,7 @@ Line 5 was `6aa3aaf`'s; before it, the line was the first commit's. With
 `--json` each run of lines says its commit and, as `previous`, the path the file
 had in that commit's parent - which is what the next step back blames, as
 `previous` in `git blame --porcelain` says. The window's blame walks a line back
-the same way, a key at a time ([the window](/furca/guides/the-window/#a-files-history-and-blame)).
+the same way, a key at a time ([the window](/furca/guides/reading-the-history/#a-files-history-and-blame)).
 
 ## What has no lines
 

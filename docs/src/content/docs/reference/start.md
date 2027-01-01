@@ -103,7 +103,14 @@ Without a name, `--json` prints the list of the cards:
 `0` when the work is begun, now or before; `2` when git or furca refused, or
 the cards were asked for and there is no rigger to ask.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [worktree](/furca/reference/worktree/) - lists them and removes one when the work is done.
-- [The window](/furca/guides/the-window/#starting-a-task) - the same, opened in a tab.
+- [The window](/furca/guides/branches-and-remotes/#starting-a-task) - the same, opened in a tab.

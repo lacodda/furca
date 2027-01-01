@@ -137,6 +137,13 @@ fields are left out.
 take, a branch of the new name already there, a deletion that would lose
 commits, a remote that did not delete its branch.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [checkout](/furca/reference/checkout/) - checks a branch out, or a commit on no branch.

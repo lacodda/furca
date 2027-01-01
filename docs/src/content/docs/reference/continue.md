@@ -47,6 +47,13 @@ The same shape as [`merge`](/furca/reference/merge/#json).
 furca or git refused and nothing moved - nothing halfway, a path still in conflict, a
 pick that came out empty.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [abort](/furca/reference/abort/) - puts everything back as it was before the operation began.

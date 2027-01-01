@@ -113,6 +113,13 @@ is how many commits were replayed. `--plan` answers with the plan:
 `0` when the rebase is done, or the plan was read; `1` when it stopped halfway; `2`
 when furca or git refused and nothing moved.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [squash](/furca/reference/squash/) - the last commits made one, in one step.

@@ -106,5 +106,5 @@ $ furca status --json
 - [diff](/furca/reference/diff/) - the lines of what is staged, or of what is not.
 - [refs](/furca/reference/refs/) - every branch and tag, not only the current one.
 - [line](/furca/reference/line/) - where many repositories stand at once.
-- [The window](/furca/guides/the-window/#local-changes) - the same lists, kept up to date as files are saved.
-- [The engine](/furca/guides/the-engine/) - how the answer is computed.
+- [The window](/furca/guides/changes-and-commits/#local-changes) - the same lists, kept up to date as files are saved.
+- [The engine](/furca/concepts/the-engine/) - how the answer is computed.

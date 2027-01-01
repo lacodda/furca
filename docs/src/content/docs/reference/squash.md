@@ -45,3 +45,10 @@ The same shape as [`merge`](/furca/reference/merge/#json); `made` is `1`.
 ## Exit status
 
 `0` when the commits are one; `2` when furca or git refused and nothing moved.
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |

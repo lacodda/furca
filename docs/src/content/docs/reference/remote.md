@@ -61,6 +61,13 @@ and `null` when they go where fetches come from.
 
 `0` when git did it; `2` when it refused.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `-C, --repo <PATH>` | A path inside the repository. Defaults to `.`. |
+| `--json` | Print JSON instead of text. |
+
 ## Related
 
 - [fetch](/furca/reference/fetch/) - `--prune` prunes while it fetches.
