@@ -41,6 +41,15 @@ import { WorkingCopyView } from './WorkingCopy'
  * not committed yet, its release, or the history of one file. */
 type View = 'history' | 'changes' | 'release' | 'file'
 
+/** What of each view the focus goes to: its list where it has one from the
+ * start, or else the view, whose first button the next Tab is then on. */
+const TAKES_FOCUS: Record<View, string> = {
+  history: '[role=grid]',
+  changes: '[role=tree]',
+  release: '[data-view=release]',
+  file: '[data-view=file]',
+}
+
 /** What each tab had chosen and was searching for, kept while the window
  * is: going back to a tab finds it as it was left. */
 const kept = new Map<string, { id: string | null; query: string; view: View }>()
@@ -235,6 +244,21 @@ export function RepoView({ tab, layout, onLayout, zoom, onActualSize }: RepoView
         ]
   // A view gone to by a key has the focus in its list, or the arrows would
   // answer to nobody: the files that differ, or the commits.
+  // However else a view is changed - the release by its key, a file's history
+  // from a button of the change, the way back from it - what had the focus
+  // leaves the screen with the view it was in, and the new one takes it.
+  const viewed = useRef(view)
+  useEffect(() => {
+    if (viewed.current === view) return
+    viewed.current = view
+    const frame = requestAnimationFrame(() => {
+      // What is hidden with its view is let go only after this frame.
+      const at = document.activeElement
+      if (at !== null && at !== document.body && at.checkVisibility()) return
+      middle.current?.querySelector<HTMLElement>(TAKES_FOCUS[view])?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [view])
   const goTo = (next: 'changes' | 'history') => {
     setView(next)
     requestAnimationFrame(() => {
@@ -384,7 +408,7 @@ export function RepoView({ tab, layout, onLayout, zoom, onActualSize }: RepoView
             </div>
           )}
           {view === 'release' && (
-            <div className="min-h-0 flex-1">
+            <div className="min-h-0 flex-1 outline-none" data-view="release" tabIndex={-1}>
               <ReleasePanel path={path} layout={layout} onLayout={onLayout} />
             </div>
           )}

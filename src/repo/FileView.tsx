@@ -106,6 +106,13 @@ export function FileView({ path, layout, onLayout, head, onJump }: FileViewProps
     replace(path, (here) => ({ root: here.otherwise ?? here.root, path: here.path, chosen: here.chosen, line: here.line }))
   }, [path, read, position, log?.stale])
 
+  // The view takes the focus as it opens, and hands it on to the list once the
+  // history is read: the arrows go down it from the first press.
+  useEffect(() => {
+    if (read === null || document.activeElement !== host.current) return
+    host.current?.querySelector<HTMLElement>('[role=listbox]')?.focus({ preventScroll: true })
+  }, [read])
+
   /** Back or Forward, keeping the keys in the blame when they were there. */
   const move = (by: number) => {
     if (document.activeElement?.closest('.furca-blame') != null) wantBlameFocus()
@@ -189,9 +196,11 @@ export function FileView({ path, layout, onLayout, head, onJump }: FileViewProps
   return (
     <div
       ref={host}
-      className="flex h-full min-h-0 flex-col"
+      className="flex h-full min-h-0 flex-col outline-none"
       aria-label={t('file.label', { path: position.path })}
       role="region"
+      data-view="file"
+      tabIndex={-1}
       data-reads-changes
     >
       <header className="flex h-9 shrink-0 items-center gap-1.5 border-b border-line bg-raise px-2 text-xs">

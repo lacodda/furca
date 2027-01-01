@@ -783,7 +783,10 @@ export default function CodeDiff({
   return (
     <div
       ref={host}
-      tabIndex={pickable ? 0 : undefined}
+      // Able to hold the focus even while there is nothing to pick: the last
+      // lines of a file staged from the keyboard, the next file takes its
+      // place, and the same keys go on in that one once it is read.
+      tabIndex={pickable ? 0 : -1}
       role={pickable ? 'group' : undefined}
       aria-label={pickable ? t('changes.linesKeys') : undefined}
       // Coming in from the keyboard puts the cursor on the first changed line,
