@@ -69,16 +69,18 @@ export function Toolbar({ path, sidebar, branch, onBranch, query, onQuery, searc
       <Where path={path} />
       {/* The history's search takes the right of the bar: there, the buttons
           go down to their icons where the bar is short, and say their names
-          in their titles and to a screen reader still. */}
+          in their titles and to a screen reader still. In the smallest
+          window that is not enough, and the two fields give way with what is
+          said of the branch, which keeps room for its name. */}
       <ReachButtons path={path} sidebar={sidebar} labelClass={history ? '@max-[60rem]:sr-only' : '@max-[36rem]:sr-only'} />
       <StashButton path={path} labelClass={history ? '@max-[72rem]:sr-only' : undefined} />
-      <div className={history ? 'ml-auto flex items-center gap-2' : 'hidden'}>
+      <div className={history ? 'ml-auto flex min-w-0 items-center gap-2' : 'hidden'}>
         {sidebar && (
           <Select
             value={branch ?? EVERYTHING}
             onValueChange={(value) => onBranch(value === EVERYTHING || value === null ? null : String(value))}
           >
-            <SelectTrigger size="sm" aria-label={t('graph.branch')} className="w-48 @max-[72rem]:w-40">
+            <SelectTrigger size="sm" aria-label={t('graph.branch')} className="w-48 min-w-20 shrink @max-[72rem]:w-40">
               <SelectValue>
                 {(value: unknown) => (value === EVERYTHING ? t('graph.allBranches') : shortRef(String(value)))}
               </SelectValue>
@@ -116,12 +118,13 @@ export function Toolbar({ path, sidebar, branch, onBranch, query, onQuery, searc
           // Declared only while the history is on show: from another view,
           // the repository's own command shows the history first.
           shortcut={history ? { ...bound(t, 'search'), keys: KEYS.search.keys[0], whileTyping: true } : undefined}
-          className="w-64 @max-[72rem]:w-48"
+          className="w-64 min-w-24 shrink @max-[72rem]:w-48"
         />
         <Matches search={search} selected={selected} />
         <Button
           variant="ghost"
           size="icon-sm"
+          className="shrink-0"
           aria-label={t('graph.previous')}
           disabled={!search || search.rows.length === 0}
           onClick={() => onStep(true)}
@@ -131,6 +134,7 @@ export function Toolbar({ path, sidebar, branch, onBranch, query, onQuery, searc
         <Button
           variant="ghost"
           size="icon-sm"
+          className="shrink-0"
           aria-label={t('graph.next')}
           disabled={!search || search.rows.length === 0}
           onClick={() => onStep(false)}
@@ -199,8 +203,8 @@ function Where({ path }: { path: string }) {
   ].filter((part): part is string => typeof part === 'string' && part !== '')
 
   return (
-    <div className="flex min-w-0 items-baseline gap-2 text-sm">
-      <span className="max-w-48 shrink-0 truncate font-semibold" title={standing.upstream?.name}>
+    <div className="flex min-w-20 shrink-[9] items-baseline gap-2 text-sm">
+      <span className="max-w-[min(12rem,100%)] shrink-0 truncate font-semibold" title={standing.upstream?.name}>
         {standing.branch ?? t('standing.detached')}
       </span>
       {parts.length > 0 && <span className="truncate text-xs text-dim">{parts.join(' · ')}</span>}
