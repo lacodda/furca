@@ -207,6 +207,8 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
             run: () => {
               setView('history')
               requestAnimationFrame(() => {
+  const middle = useRef<HTMLElement>(null)
+  const subject = useRef<HTMLInputElement>(null)
                 const field = document.querySelector<HTMLInputElement>('input[type=search]')
                 field?.focus()
                 field?.select()
@@ -249,6 +251,16 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
     ...searching,
   ])
 
+    {
+      ...bound(t, 'subject'),
+      // From another view the working copy is drawn first: its form takes the
+      // focus once it is there.
+      run: () => {
+        setView('changes')
+        requestAnimationFrame(() => subject.current?.focus())
+      },
+      whileTyping: true,
+    },
   const found = useMemo(() => (search ? new Set(search.rows) : NO_ROWS), [search])
   const consoleOpen = layout.console_open
   // Read on every render: the row's page arrives after the row is chosen.
@@ -333,7 +345,7 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
           <ReachFailure path={path} />
           {view === 'changes' && (
             <div className="min-h-0 flex-1">
-              <WorkingCopyView path={path} layout={layout} onLayout={onLayout} />
+              <WorkingCopyView path={path} layout={layout} onLayout={onLayout} subject={subject} />
             </div>
           )}
           {view === 'release' && (

@@ -318,7 +318,8 @@ through `git apply` as a hunk does, so a file that moved on since is refused, an
 picks the file no longer has are let go when it is read again.
 
 The keyboard picks lines too: <kbd>Tab</kbd> into the change, walk its changed
-lines with the arrows, <kbd>Space</kbd> picks and <kbd>Enter</kbd> stages - see
+lines with the arrows, <kbd>Space</kbd> picks, <kbd>Enter</kbd> stages and
+<kbd>A</kbd> absorbs - see
 [picking lines without a pointer](/furca/guides/the-keyboard/#picking-lines-without-a-pointer).
 
 ### Discarding
@@ -339,7 +340,8 @@ the file through the same filters and line endings as a checkout. See
 ### The commit
 
 Under the lists is the commit to make: its type, scope and description, a body, and
-**Breaking** for the `!` of a Conventional Commit. <kbd>Ctrl</kbd>+<kbd>Enter</kbd>
+**Breaking** for the `!` of a Conventional Commit. <kbd>Ctrl</kbd>+<kbd>G</kbd> goes
+to the description from any view. <kbd>Ctrl</kbd>+<kbd>Enter</kbd>
 commits from anywhere in **Local changes**, and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd>
 commits and pushes the branch as **Push** does. The author, signing and hooks are your git's, as in a terminal.
 

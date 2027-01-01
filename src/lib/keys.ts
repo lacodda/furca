@@ -16,8 +16,9 @@ import type { TFunction } from 'i18next'
  * palette, Ctrl+B to check a branch out, Ctrl+0 for HEAD, Ctrl+Alt+Enter to
  * commit and push - and the browser for the tabs, where Fork has its own
  * Ctrl+1 and the window had the browser's first, and for going back and
- * forward between the places a file's view jumped to. `Mod` is Ctrl, and Command on
- * a Mac; `Ctrl+Tab` is the control key on both.
+ * forward between the places a file's view jumped to. Fork's Ctrl+1 goes to the
+ * commit's subject; here that is Ctrl+G, as in GitHub Desktop. `Mod` is Ctrl,
+ * and Command on a Mac; `Ctrl+Tab` is the control key on both.
  */
 
 /** Where the focus has to be for a command to answer: anywhere in the window,
@@ -104,6 +105,7 @@ export const KEYS = {
   'line-down': row('diff', ['ArrowDown'], 'diff'),
   'line-up': row('diff', ['ArrowUp'], 'diff'),
   'extend-down': row('diff', ['Shift+ArrowDown'], 'diff'),
+  subject: row('changes', ['Mod+G']),
   'extend-up': row('diff', ['Shift+ArrowUp'], 'diff'),
   'hunk-down': row('diff', ['Mod+ArrowDown'], 'diff'),
   'hunk-up': row('diff', ['Mod+ArrowUp'], 'diff'),
@@ -115,6 +117,7 @@ export const KEYS = {
 
 export type CommandId = keyof typeof KEYS
 
+  'absorb-lines': row('diff', ['A'], 'diff'),
 /** The tabs reached by a digit, in order: the first eight, then the last. */
 export const TAB_COMMANDS = ['tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5', 'tab-6', 'tab-7', 'tab-8', 'last-tab'] as const
 

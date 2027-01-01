@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Minus, Plus, TriangleAlert, Undo2 } from 'lucide-react'
 import { cn } from 'dowel-ui'
@@ -61,6 +61,8 @@ export interface WorkingCopyProps {
   path: string
   layout: Layout
   onLayout: (layout: Layout) => void
+  /** The commit's subject, for the key that goes to it. */
+  subject?: RefObject<HTMLInputElement | null>
 }
 
 /**
@@ -68,7 +70,7 @@ export interface WorkingCopyProps {
  * up to date as files are saved: the list on the left in the lists git keeps
  * them in, the change on the right, as a commit's is drawn under the graph.
  */
-export function WorkingCopyView({ path, layout, onLayout }: WorkingCopyProps) {
+export function WorkingCopyView({ path, layout, onLayout, subject }: WorkingCopyProps) {
   const { t } = useTranslation()
   const copy = useWorkingCopy(path)
 
@@ -89,7 +91,7 @@ export function WorkingCopyView({ path, layout, onLayout }: WorkingCopyProps) {
     )
   }
   const { status, counts, warnings } = copy
-  return <Lists path={path} status={status} counts={counts} warnings={warnings} layout={layout} onLayout={onLayout} />
+  return <Lists path={path} status={status} counts={counts} warnings={warnings} layout={layout} onLayout={onLayout} subject={subject} />
 }
 
 function Lists({
@@ -99,6 +101,7 @@ function Lists({
   warnings,
   layout,
   onLayout,
+  subject,
 }: {
   path: string
   status: Status
@@ -106,6 +109,7 @@ function Lists({
   warnings: readonly Warning[]
   layout: Layout
   onLayout: (layout: Layout) => void
+  subject?: RefObject<HTMLInputElement | null>
 }) {
   const { t } = useTranslation()
   const copy = useWorkingCopy(path)
@@ -221,6 +225,7 @@ function Lists({
               conflicted={status.conflicted.length}
               warnings={warnings}
               within={area}
+              subject={subject}
             />
           </div>
         </SplitterPane>

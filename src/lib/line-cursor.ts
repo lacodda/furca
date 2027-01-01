@@ -115,3 +115,14 @@ export function keptOver(cursor: Cursor | null, count: number): Cursor | null {
   const at = clamp(Math.min(cursor.at, cursor.anchor), count)
   return { at, anchor: at }
 }
+
+/** Where a reader on `line` of `side` goes for the next hunk (`step` 1) or the
+ * one before (-1), in a change that is only read: the line the hunk begins at
+ * on that side. Read from where the reader is, not from the hunk gone to
+ * last, so a scroll or a press in between is not forgotten. `null` with none
+ * further that way. */
+export function hunkFrom(hunks: readonly Hunk[], side: Side, line: number, step: 1 | -1): number | null {
+  const starts = hunks.map((hunk) => hunk[side].start)
+  const found = step === 1 ? starts.find((start) => start > line) : starts.findLast((start) => start < line)
+  return found ?? null
+}

@@ -162,6 +162,7 @@ export function DiffPane({
           onMove={acting && read !== null ? (chosen) => move(pickedOf(chosen, read.hunks)) : undefined}
           moveLabel={lines?.staged === true ? t('changes.unstageLines') : t('changes.stageLines')}
           onDiscard={acting && read !== null && lines?.discard !== undefined ? (chosen) => discard(pickedOf(chosen, read.hunks)) : undefined}
+          onAbsorb={acting && read !== null && lines?.absorb !== undefined ? (chosen) => lines.absorb?.(pickedOf(chosen, read.hunks)) : undefined}
         />
       </ErrorBoundary>
     )
@@ -274,6 +275,7 @@ function DrawnDiff({
   onMove,
   moveLabel,
   onDiscard,
+  onAbsorb,
 }: {
   diff: FileDiff
   layout: DiffLayout
@@ -284,6 +286,7 @@ function DrawnDiff({
   onMove?: (picks: Picks) => void
   moveLabel?: string
   onDiscard?: (picks: Picks) => void
+  onAbsorb?: (picks: Picks) => void
 }) {
   const { t } = useTranslation()
   const module = useCodeDiff()
@@ -307,6 +310,7 @@ function DrawnDiff({
       onMove={onMove}
       moveLabel={moveLabel}
       onDiscard={onDiscard}
+      onAbsorb={onAbsorb}
     />
   )
 }

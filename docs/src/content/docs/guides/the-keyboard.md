@@ -49,6 +49,7 @@ thing in both.
 | <kbd>Ctrl</kbd> and an arrow | Take the whole of the next hunk, or the one before. |
 | <kbd>Space</kbd> | Pick the lines under the cursor - or let them go, when all of them are picked. |
 | <kbd>Enter</kbd> | Stage the picked lines - unstage them, in **Staged** - or, with none picked, the lines under the cursor. |
+| <kbd>A</kbd> | [Absorb](/furca/guides/the-window/#rebasing-squashing-and-absorbing) the same lines into a commit already made, once the window has asked which. |
 | <kbd>Delete</kbd> | Discard the same lines, once the window has asked. |
 | <kbd>Esc</kbd> | Let the picked lines go. |
 
@@ -57,6 +58,11 @@ in the walk, so the next line is the one under it: <kbd>Enter</kbd>,
 <kbd>Enter</kbd>, <kbd>Enter</kbd> stages a change line by line, and
 <kbd>Ctrl</kbd>+<kbd>↓</kbd> then <kbd>Enter</kbd> stages it hunk by hunk. The
 lines go to git as the [mouse's picks do](/furca/guides/the-window/#lines).
+
+The change of a file in a commit is only read, so there is nothing to pick in it
+and its text takes a caret instead. <kbd>Ctrl</kbd>+<kbd>↓</kbd> and
+<kbd>Ctrl</kbd>+<kbd>↑</kbd> take the caret to the next hunk and the one before,
+from wherever it stands.
 
 ## Every key
 
@@ -168,10 +174,11 @@ key: they are run from the palette, or from the left column's menu.
 | --- | --- |
 | <kbd>↓</kbd> | Next changed line |
 | <kbd>↑</kbd> | Previous changed line |
+| <kbd>Ctrl</kbd>+<kbd>G</kbd> | Write the commit's subject |
 | <kbd>Shift</kbd>+<kbd>↓</kbd> | Take in the next line |
 | <kbd>Shift</kbd>+<kbd>↑</kbd> | Take in the line before |
-| <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Next hunk, whole |
-| <kbd>Ctrl</kbd>+<kbd>↑</kbd> | Previous hunk, whole |
+| <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Next hunk |
+| <kbd>Ctrl</kbd>+<kbd>↑</kbd> | Previous hunk |
 | <kbd>Space</kbd> | Pick the lines, or let them go |
 | <kbd>Enter</kbd> | Stage or unstage the lines |
 | <kbd>Delete</kbd> | Discard the lines |
@@ -182,3 +189,4 @@ The search field, the commit form and the dialogs keep the keys they have:
 a search, and <kbd>Esc</kbd> ends it, as [the window's guide](/furca/guides/the-window/#searching)
 says. See
 [ADR 0025](https://github.com/lacodda/furca/blob/main/docs/adr/0025-one-table-of-keys-and-a-palette-over-it.md).
+| <kbd>A</kbd> | Absorb the lines into a commit |

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Hunk } from './generated/Hunk'
-import { changedLines, covered, cursorAt, keptOver, moved, toggled, toHunk } from './line-cursor'
+import { changedLines, covered, cursorAt, hunkFrom, keptOver, moved, toggled, toHunk } from './line-cursor'
 import { NO_PICKS, pickedOf } from './picks'
 
 /** Lines 2 and 3 replaced by two new ones, and one line added after line 9. */
@@ -76,5 +76,29 @@ describe('the cursor over the changed lines', () => {
     expect(keptOver({ at: 3, anchor: 1 }, 3)).toEqual({ at: 1, anchor: 1 })
     expect(keptOver({ at: 4, anchor: 4 }, 2)).toEqual({ at: 1, anchor: 1 })
     expect(keptOver({ at: 0, anchor: 0 }, 0)).toBeNull()
+  })
+})
+
+describe('the way from hunk to hunk in a change that is only read', () => {
+  const walk = (from: number, step: 1 | -1) => {
+    const seen: number[] = []
+    for (let at = hunkFrom(hunks, 'after', from, step); at !== null; at = hunkFrom(hunks, 'after', at, step)) seen.push(at)
+    return seen
+  }
+
+  it('goes through each hunk from either end, and stops there', () => {
+    expect(walk(0, 1)).toEqual([2, 9])
+    expect(walk(12, -1)).toEqual([9, 2])
+  })
+
+  it('goes on from where the reader is, not from the hunk gone to last', () => {
+    expect(hunkFrom(hunks, 'after', 5, 1)).toBe(9)
+    expect(hunkFrom(hunks, 'after', 5, -1)).toBe(2)
+    expect(hunkFrom(hunks, 'after', 3, -1), 'to the top of the hunk one is in').toBe(2)
+  })
+
+  it('goes nowhere in a change of no lines', () => {
+    expect(hunkFrom([], 'before', 0, 1)).toBeNull()
+    expect(hunkFrom([], 'before', 0, -1)).toBeNull()
   })
 })

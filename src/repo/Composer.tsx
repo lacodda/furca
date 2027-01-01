@@ -53,6 +53,8 @@ export interface ComposerProps {
   /** Where the focus has to be for its keys to commit: the working copy, where
    * what goes into the commit is chosen. */
   within?: RefObject<HTMLElement | null>
+  /** The subject's field, for the key that goes to it from anywhere. */
+  subject?: RefObject<HTMLInputElement | null>
 }
 
 /**
@@ -61,7 +63,7 @@ export interface ComposerProps {
  * core reads it as the release engine will, and the repository's `commit-msg`
  * hook, the one `git commit` runs, says what it has to say as you type.
  */
-export function Composer({ path, staged, conflicted, warnings, within }: ComposerProps) {
+export function Composer({ path, staged, conflicted, warnings, within, subject }: ComposerProps) {
   const { t } = useTranslation()
   const held = kept.get(path)
   const [draft, setDraft] = useState<Draft>(held?.draft ?? EMPTY)
@@ -292,6 +294,7 @@ export function Composer({ path, staged, conflicted, warnings, within }: Compose
         </Checkbox>
       </div>
       <Input
+        ref={subject}
         aria-label={t('composer.description')}
         placeholder={t('composer.description')}
         value={draft.description}

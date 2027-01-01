@@ -20,7 +20,7 @@ import type { Hunk } from '@/lib/generated/Hunk'
 import { hunkChanges, refine } from '@/lib/changes'
 import { bound } from '@/lib/keys'
 import { markStep } from '@/lib/details'
-import { changedLines, covered, cursorAt, keptOver, moved, toggled, toHunk, type Cursor, type Place } from '@/lib/line-cursor'
+import { changedLines, covered, cursorAt, hunkFrom, keptOver, moved, toggled, toHunk, type Cursor, type Place } from '@/lib/line-cursor'
 import { isChanged, NO_PICKS, pickCount, setLines, type Picks, type Side } from '@/lib/picks'
 import { baseTheme, furcaHighlight, languageOf, styleNonce } from './editor'
 
@@ -402,6 +402,9 @@ export interface CodeDiffProps {
   moveLabel?: string
   /** Discards lines, once the window has asked: Delete, on the same lines. */
   onDiscard?: (picks: Picks) => void
+  /** Absorbs lines into a commit already made, once the window has asked
+   * which: A, on the same lines. */
+  onAbsorb?: (picks: Picks) => void
 }
 
 export default function CodeDiff({
@@ -414,6 +417,7 @@ export default function CodeDiff({
   onMove,
   moveLabel,
   onDiscard,
+  onAbsorb,
 }: CodeDiffProps) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement>(null)
@@ -435,6 +439,24 @@ export default function CodeDiff({
   const pickable = onPicks !== undefined
   // The editors drawn now, with the side each shows, its picks and the cursor.
   const drawn = useRef<Drawn[]>([])
+  // The same editors where nothing is picked: a change that is only read has a
+  // caret, and the keys that go from hunk to hunk take it there.
+  const reading = useRef<readonly Pick<Drawn, 'view' | 'side'>[]>([])
+  const toNext = (step: 1 | -1) => {
+    const from = reading.current.find(({ view }) => view.hasFocus)
+    if (from === undefined) return
+    const { doc, selection } = from.view.state
+    const start = hunkFrom(diff.hunks, from.side, doc.lineAt(selection.main.head).number - 1, step)
+    if (start === null) return
+    // A hunk that takes the file's last lines out begins past its end.
+    const line = Math.min(start + 1, doc.lines)
+    from.view.dispatch({
+      selection: { anchor: doc.line(line).from },
+      // The lines before it come along: they say where the hunk is, and what
+      // it took out is drawn between them and its first line.
+      effects: EditorView.scrollIntoView(doc.line(Math.max(line - CONTEXT, 1)).from, { y: 'start' }),
+    })
+  }
 
   // The keyboard's cursor over the changed lines (`line-cursor.ts`): gone with
   // another file, and kept in its place in the walk when the same file is read
@@ -483,6 +505,12 @@ export default function CodeDiff({
             within: host,
           },
           {
+            ...bound(t, 'absorb-lines'),
+            run: () => onAbsorb?.(target),
+            enabled: onAbsorb !== undefined && pickCount(target) > 0,
+            within: host,
+          },
+          {
             ...bound(t, 'discard-lines'),
             run: () => onDiscard?.(target),
             enabled: onDiscard !== undefined && pickCount(target) > 0,
@@ -490,7 +518,13 @@ export default function CodeDiff({
           },
           { ...bound(t, 'let-go'), run: () => onPicks?.(NO_PICKS), enabled: pickCount(picks) > 0, within: host },
         ]
-      : [],
+      : diff.before !== null && diff.after !== null
+        ? [
+            // Its text takes a caret, which makes it a field to the keyboard.
+            { ...bound(t, 'hunk-down'), run: () => toNext(1), within: host, whileTyping: true },
+            { ...bound(t, 'hunk-up'), run: () => toNext(-1), within: host, whileTyping: true },
+          ]
+        : [],
   )
 
   useEffect(() => {
@@ -611,6 +645,7 @@ export default function CodeDiff({
       keep = () => view.scrollSnapshot()
     }
     drawn.current = pickable ? editors : []
+    reading.current = pickable ? [] : editors
     markStep('diff-drawn')
 
     // A language not loaded yet arrives after the text: the change is
@@ -644,6 +679,7 @@ export default function CodeDiff({
       current = false
       cancelAnimationFrame(frame)
       drawn.current = []
+      reading.current = []
       place.current = { path: diff.file.path, layout, kept: keep() }
       destroy()
     }

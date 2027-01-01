@@ -200,7 +200,7 @@
     "discard": "Discard",
     "delete": "Delete",
     "keep": "Keep",
-    "linesKeys": "Lines of the change: arrows move, Space picks, Enter moves them across"
+    "linesKeys": "Lines of the change: arrows move, Space picks, Enter moves them across, A absorbs them into a commit"
   },
   "composer": {
     "label": "The commit to make",
@@ -900,10 +900,11 @@
     "line-up": "Previous changed line",
     "extend-down": "Take in the next line",
     "extend-up": "Take in the line before",
-    "hunk-down": "Next hunk, whole",
-    "hunk-up": "Previous hunk, whole",
+    "hunk-down": "Next hunk",
+    "hunk-up": "Previous hunk",
     "pick": "Pick the lines, or let them go",
     "move-lines": "Stage or unstage the lines",
+    "subject": "Write the commit's subject",
     "discard-lines": "Discard the lines",
     "let-go": "Let the picked lines go"
   },
@@ -914,6 +915,7 @@
     "nothing": "Nothing matches “{{query}}”",
     "actions": "Commands",
     "move": "to move",
+    "absorb-lines": "Absorb the lines into a commit",
     "run": "to run",
     "close": "to close",
     "current": "current",
