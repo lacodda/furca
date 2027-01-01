@@ -37,6 +37,10 @@ furca-release = { path = "../crates/furca-release", version = "0.23.0", features
 # `unstable`: a window made apart from its webview, so it is on the screen
 # before the webview has started (ADR 0011).
 tauri = { version = "2.13", features = ["unstable"] }
+# Updates of the window: the line's own crate, and the plugin it stands on, with
+# the features the crate asks for and no others (ADR 0033).
+lacodda-update = { path = "../crates/lacodda-update", version = "0.1.0", features = ["ts"] }
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2.9"

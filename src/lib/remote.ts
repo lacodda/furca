@@ -124,6 +124,11 @@ export function reaching(path: string): boolean {
   return (entries.get(path) ?? NOTHING).run !== null
 }
 
+/** Every run going on now. */
+export function runsNow(): { path: string; doing: Doing }[] {
+  return [...entries].flatMap(([path, { run }]) => (run === null ? [] : [{ path, doing: run.doing }]))
+}
+
 /** Takes away what came of the last run. */
 export function dismiss(path: string) {
   clearTimeout(timers.get(path))

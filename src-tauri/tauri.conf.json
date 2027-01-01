@@ -32,13 +32,23 @@
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": ["https://github.com/lacodda/furca/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "app", "appimage"],
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"
     ],
+    "macOS": {
+      "signingIdentity": "-"
+    },
     "shortDescription": "A fast git client that stays out of your way.",
     "longDescription": "Furca reads through gitoxide in-process and mutates through your own git, so hooks, credentials and LFS behave exactly like the terminal."
   }

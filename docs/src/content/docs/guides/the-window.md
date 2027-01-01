@@ -14,17 +14,55 @@ rather than in a band under it.
 
 ## Get it
 
-There is no installer yet: the window's installers wait for code signing, since
-an unsigned one is what SmartScreen and Gatekeeper turn away. CI builds them for
-every platform on every push, and the window builds from a checkout:
+One line on Windows (PowerShell):
 
-```sh
-pnpm install
-pnpm tauri build          # or `pnpm tauri dev` to run it from the source
+```powershell
+irm https://raw.githubusercontent.com/lacodda/furca/main/tools/install-window.ps1 | iex
 ```
 
-See [CONTRIBUTING](https://github.com/lacodda/furca/blob/main/CONTRIBUTING.md)
-for what it needs.
+One line on macOS / Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lacodda/furca/main/tools/install-window.sh | sh
+```
+
+It needs no administrator: on Windows the window goes to `%LOCALAPPDATA%\Furca`
+and into the Start menu, on macOS to `~/Applications`, and on Linux it is an
+AppImage in `~/.local/share/furca`, in the menu of applications. The line puts in
+the window alone; the `furca` command has [a line of its own](/furca/getting-started/).
+
+The builds carry no publisher's certificate. What the line brings is not stopped
+for it; the same file taken from
+[Releases](https://github.com/lacodda/furca/releases/latest) in a browser is
+marked by it, and SmartScreen or Gatekeeper asks before the first start.
+
+To build the window from a checkout instead, see
+[CONTRIBUTING](https://github.com/lacodda/furca/blob/main/CONTRIBUTING.md).
+
+## Updates
+
+Once a day, a while after it is open, the window asks github.com for the number of
+the newest release. When there is a newer one, its number stands in the status line
+along the foot; a press on it shows what that version brings, and every one before it
+that you missed. Nothing is installed by itself.
+
+**Update and restart** brings the new version down, holds it to the signature of
+furca's own key, closes the window, puts the new one in its place and opens it again
+with the tabs you have open. A commit message typed and not committed is still in its
+form afterwards - as it is whenever the window is closed. While a commit, a push or a
+release is going on, the button says so and does nothing.
+
+**Check for updates** in [the palette](/furca/guides/the-keyboard/#the-palette) asks
+now, and shows where this version stands. There are two more things there:
+
+- **The channel.** *Stable* offers finished versions. *Alpha* offers early builds of
+  the next major version as well, and finished ones when they are newer. Before the
+  first early build is put in, the window copies `state.json` into a folder named
+  `before-alpha-` and the version beside it: that copy is the way back.
+- **The daily look** can be turned off. The window then asks only when you do.
+
+A copy that cannot replace itself - one built from a checkout, or a Linux one that is
+no AppImage - says so, and shows the line that brings the new version.
 
 ## Opening repositories
 
@@ -727,7 +765,9 @@ What the window remembers - the open tabs, the recent list, the sessions, the
 layout, the zoom - is one file, `state.json`, in the app's data directory: `%APPDATA%\com.lacodda.furca`
 on Windows, `~/Library/Application Support/com.lacodda.furca` on macOS and
 `~/.local/share/com.lacodda.furca` on Linux. A file that cannot be read is moved
-aside as `state.broken.json` and the window starts empty.
+aside as `state.broken.json` and the window starts empty. What it heard of a newer
+version, and the channel it follows, is `updates.json` in the app's local data
+directory: `%LOCALAPPDATA%\com.lacodda.furca` on Windows, the same one elsewhere.
 
 `FURCA_DESKTOP_DATA` names another directory for all of it, the webview's own
 profile included - for a run that must not touch the window you use every day.

@@ -25,6 +25,7 @@ import { answerForTabs } from '@/lib/tabs'
 import { forget, listenForMaintenance, listenForRefs, readAll, refresh, sidebars } from '@/lib/repos'
 import { listenForConsole } from '@/lib/console'
 import { listenForWorkingCopy } from '@/lib/working'
+import { keepLooking, lookForUpdates, showUpdates } from '@/lib/updates'
 import { ACTUAL_SIZE } from '@/lib/zoom'
 import { Home } from '@/home/Home'
 import { preloadDiff } from '@/repo/DiffPane'
@@ -34,6 +35,7 @@ import { Palette } from '@/shell/Palette'
 import { RepoTabs } from '@/shell/RepoTabs'
 import { SaveSession } from '@/shell/SaveSession'
 import { Splash } from '@/shell/Splash'
+import { Updates } from '@/shell/Updates'
 
 const inTauri = () => '__TAURI_INTERNALS__' in window
 
@@ -235,6 +237,7 @@ function Shell({ initial }: { initial: WindowState }) {
   }, [initial.tabs])
 
   useEffect(() => listenForMaintenance(), [])
+  useEffect(() => (inTauri() ? keepLooking() : undefined), [])
 
   // The tab in front is the one whose working copy is kept up to date. Asked
   // once the frame is out, and only once something is listening: an answer
@@ -336,6 +339,13 @@ function Shell({ initial }: { initial: WindowState }) {
     { ...bound(t, 'zoom-in'), run: () => zoom('in'), whileTyping: true },
     { ...bound(t, 'zoom-out'), run: () => zoom('out'), whileTyping: true },
     { ...bound(t, 'zoom-actual'), run: () => zoom('actual'), enabled: state.zoom !== ACTUAL_SIZE },
+    {
+      ...bound(t, 'updates'),
+      run: () => {
+        showUpdates()
+        void lookForUpdates()
+      },
+    },
     { ...bound(t, 'open'), run: () => void browse(), whileTyping: true },
     { ...bound(t, 'reopen'), run: reopen, enabled: reopenable !== undefined, whileTyping: true },
     {
@@ -433,6 +443,8 @@ function Shell({ initial }: { initial: WindowState }) {
         keys={KEYS.shortcuts.keys[0]}
         group={t(`keys.group.${KEYS.shortcuts.group}`)}
       />
+
+      <Updates />
 
       <SaveSession
         open={saving}

@@ -31,7 +31,7 @@ fn generated_dir() -> PathBuf {
 /// Hands every root type to `$each`: what the commands in `src/commands.rs`,
 /// `src/graph.rs`, `src/details.rs`, `src/commit.rs`, `src/stash.rs`,
 /// `src/remote.rs`, `src/refs.rs`, `src/worktrees.rs`, `src/merge.rs`,
-/// `src/rebase.rs` and `src/release.rs` take and return, what a search and a
+/// `src/rebase.rs`, `src/release.rs` and `src/updates.rs` take and return, what a search and a
 /// run on a remote send down their channels, and the payloads of the
 /// maintenance, graph, working copy and release events. What they depend on
 /// is followed from them.
@@ -90,6 +90,10 @@ macro_rules! for_each_root {
             furca_release::Plan,
             furca_desktop_lib::release::ReleaseState,
             furca_desktop_lib::release::ReleaseHeard,
+            lacodda_update::Standing,
+            lacodda_update::Channel,
+            lacodda_update::Offer,
+            lacodda_update::Progress,
         }
     };
 }
@@ -222,7 +226,7 @@ fn every_type_a_command_names_is_generated() {
     }
     // Tauri's and std's names, and the app's managed state, which are not
     // shapes on the wire.
-    const NOT_ON_THE_WIRE: [&str; 13] = [
+    const NOT_ON_THE_WIRE: [&str; 14] = [
         "State",
         "AppHandle",
         "Webview",
@@ -231,6 +235,7 @@ fn every_type_a_command_names_is_generated() {
         "Early",
         "Graphs",
         "Releases",
+        "Updater",
         "Channel",
         "Result",
         "Option",
@@ -252,6 +257,7 @@ fn every_type_a_command_names_is_generated() {
         "release.rs",
         "remote.rs",
         "stash.rs",
+        "updates.rs",
     ] {
         let text = std::fs::read_to_string(src.join(file)).expect("the source reads");
         let mut rest = text.as_str();

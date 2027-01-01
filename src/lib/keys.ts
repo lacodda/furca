@@ -50,6 +50,7 @@ export const KEYS = {
   'zoom-in': row('window', ['Mod+=', 'Mod++']),
   'zoom-out': row('window', ['Mod+-']),
   'zoom-actual': row('window'),
+  updates: row('window'),
 
   open: row('tabs', ['Mod+O']),
   reopen: row('tabs', ['Mod+Shift+T']),

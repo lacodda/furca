@@ -265,6 +265,11 @@ export async function startRun(path: string, resume: boolean, steps: readonly st
   }
 }
 
+/** The repositories a release is running in now. */
+export function releasing(): string[] {
+  return [...held].filter(([, release]) => release.running).map(([path]) => path)
+}
+
 /** The release of the repository at `path`. */
 export function useRelease(path: string): Held {
   return useSyncExternalStore(subscribe, () => held.get(path) ?? NOTHING)

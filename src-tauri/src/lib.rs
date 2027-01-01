@@ -20,6 +20,7 @@ pub mod release;
 pub mod remote;
 pub mod stash;
 pub mod state;
+pub mod updates;
 pub mod working;
 pub mod worktrees;
 
@@ -91,6 +92,7 @@ pub fn run() {
         .enable_macos_default_menu(false)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             measure::mark("setup");
             let dir = match &chosen {
@@ -124,6 +126,13 @@ pub fn run() {
             app.manage(working::Watched::default());
             app.manage(release::Releases::default());
             app.manage(commit::Console::default());
+            // Which version is installed is a fact about this machine, so what
+            // is known of a newer one does not roam with the profile.
+            let local = match &chosen {
+                Some(dir) => Some(dir.clone()),
+                None => app.path().app_local_data_dir().ok(),
+            };
+            app.manage(updates::updater(local, dir.clone()));
             commit::listen(app.handle());
 
             // The window is on the screen before its webview is (ADR 0011):
@@ -261,6 +270,13 @@ pub fn run() {
             commit::draft_available,
             commit::draft_message,
             commit::console_log,
+            updates::update_standing,
+            updates::update_look,
+            updates::update_follow,
+            updates::update_daily,
+            updates::update_offer,
+            updates::update_bring,
+            updates::update_install,
             measure::measured,
         ])
         .build(tauri::generate_context!())

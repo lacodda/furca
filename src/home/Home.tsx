@@ -9,6 +9,7 @@ import { ProductMark } from '@/components/ui/product-mark'
 import type { Line } from '@/lib/generated/Line'
 import type { WindowState } from '@/lib/generated/WindowState'
 import type { OpenActions } from '@/shell/OpenMenu'
+import { UpdateMark } from '@/shell/Updates'
 
 /**
  * The window with no tab open: the three ways in, side by side - a folder,
@@ -30,7 +31,8 @@ export function Home({
   const sessions = state.sessions.length > 0 || line?.state === 'kept'
 
   return (
-    <div className="flex h-full items-center justify-center overflow-auto p-8">
+    <div className="relative flex h-full items-center justify-center overflow-auto p-8">
+      <UpdateMark className="absolute right-3 bottom-3" />
       <div className="flex w-full max-w-md flex-col gap-8">
         <EmptyState
           mark={<ProductMark product="furca" size={64} />}

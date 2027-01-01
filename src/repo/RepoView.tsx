@@ -21,6 +21,7 @@ import { failed, useConsole } from '@/lib/console'
 import { movedHead, progressWords, summary, useReach } from '@/lib/remote'
 import { refresh, useMaintenance, useSidebar } from '@/lib/repos'
 import { counted, useWorkingCopy } from '@/lib/working'
+import { UpdateMark } from '@/shell/Updates'
 import { ConsolePanel } from './ConsolePanel'
 import { Details } from './Details'
 import { FileView } from './FileView'
@@ -511,6 +512,7 @@ function StatusLine({
           {work}
         </span>
       )}
+      <UpdateMark className="h-5 shrink-0" />
       {zoom !== ACTUAL_SIZE && (
         <Button variant="icon" size="xs" title={t('status.zoomActual', { percent: zoom })} className="h-5 shrink-0" onClick={onActualSize}>
           {t('status.zoom', { percent: zoom })}

@@ -13,8 +13,8 @@ import type { FileChange } from './generated/FileChange'
 import type { FileDiff } from './generated/FileDiff'
 import type { FileLog } from './generated/FileLog'
 import type { Finder } from './generated/Finder'
-import type { GitRun } from './generated/GitRun'
 import type { Found } from './generated/Found'
+import type { GitRun } from './generated/GitRun'
 import type { GraphAnswer } from './generated/GraphAnswer'
 import type { GraphRow } from './generated/GraphRow'
 import type { Halfway } from './generated/Halfway'
@@ -48,6 +48,10 @@ import type { Switched } from './generated/Switched'
 import type { TagDeletes } from './generated/TagDeletes'
 import type { TagPushes } from './generated/TagPushes'
 import type { Tasks } from './generated/Tasks'
+import type { UpdateChannel } from './generated/UpdateChannel'
+import type { UpdateOffer } from './generated/UpdateOffer'
+import type { UpdateProgress } from './generated/UpdateProgress'
+import type { UpdateStanding } from './generated/UpdateStanding'
 import type { WindowState } from './generated/WindowState'
 import type { WorktreeLosses } from './generated/WorktreeLosses'
 import type { ZoomStep } from './generated/ZoomStep'
@@ -112,6 +116,18 @@ export const api = {
   releaseState: (path: string) => invoke<ReleaseState>('release_state', { path }),
   /** The next release of `path` and what stands in its way; changes nothing. */
   releasePlan: (path: string) => invoke<Plan>('release_plan', { path }),
+  /** What is known of a newer furca, without asking anybody. */
+  updateStanding: () => invoke<UpdateStanding>('update_standing'),
+  /** Looks for a newer furca: now when `asked`, and otherwise once a day. */
+  updateLook: (asked: boolean) => invoke<UpdateStanding>('update_look', { asked }),
+  updateFollow: (channel: UpdateChannel) => invoke<UpdateStanding>('update_follow', { channel }),
+  updateDaily: (daily: boolean) => invoke<UpdateStanding>('update_daily', { daily }),
+  /** Every version since this one and what it brings. */
+  updateOffer: () => invoke<UpdateOffer>('update_offer'),
+  /** Brings the newer furca down and checks its signature; changes nothing. */
+  updateBring: (progress: Channel<UpdateProgress>) => invoke<null>('update_bring', { progress }),
+  /** Puts it in place and starts it: on success this is never answered. */
+  updateInstall: () => invoke<null>('update_install'),
   /** Starts a run, or carries on the one that stopped, and returns at once:
    * it is heard as `release` events. */
   releaseRun: (path: string, resume: boolean) => invoke<null>('release_run', { path, resume }),

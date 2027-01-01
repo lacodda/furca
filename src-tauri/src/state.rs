@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 pub const RECENT: usize = 12;
 
 /// The file the state lives in, inside the app's data directory.
-const FILE: &str = "state.json";
+pub(crate) const FILE: &str = "state.json";
 
 /// Where an unreadable state file is moved aside, rather than overwritten.
 const BROKEN: &str = "state.broken.json";
