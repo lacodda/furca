@@ -40,6 +40,34 @@ A branch that follows no remote is read against `origin`. Which forge, and
 which token it is asked with, is the same as for
 [push](/furca/reference/push/#forges).
 
+## A workflow with no run on the commit
+
+A commit that only touches the docs goes past a workflow with `paths-ignore`, a
+commit pushed together with others above it starts nothing, and `[skip ci]`
+starts nothing either. The runs that are there can all be green while the tests
+below are red. So furca reads the workflows of the commit, and for each that a
+push to the branch starts and that has no run here it shows its last run on a
+commit under this one:
+
+```console
+$ furca checks
+CI on 4c3ea3f
+  passed     docs.yml  push (main)                           https://github.com/acme/app/actions/runs/102
+  failed     ci.yml    push (main), not here but on 1a2b3c4  https://github.com/acme/app/actions/runs/98
+
+ci.yml
+  `ubuntu-latest` failed at `Test`
+    error: test failed, to rerun pass `--test read`
+
+Not green: ci.yml has no run here and failed on 1a2b3c4.
+```
+
+A commit is no greener than that: one that failed, or is still running, keeps the
+answer from being green. With `--wait` the run that is still going is waited for
+too, once the commit's own are green. A workflow that never ran says `no run`,
+and holds nothing up; one switched off on GitHub is not shown. Only GitHub is
+asked about this.
+
 ## Waiting
 
 `--wait` stays until every run has ended, or one has failed, and says each
@@ -109,6 +137,10 @@ $ furca checks --json
     { "id": 101, "attempt": 1, "workflow": "ci.yml", "name": "CI", "event": "push", "reference": "main", "state": "failure", "url": "https://github.com/acme/app/actions/runs/101",
       "jobs": [ { "id": 7, "name": "ubuntu-latest", "state": "failure", "step": "Test", "url": "https://github.com/acme/app/actions/runs/101/job/7", "log": ["test reads_a_folder ... FAILED", "…"] } ] }
   ],
+  "silent": [
+    { "workflow": "docs.yml", "reference": "main", "commit": "1a2b3c4…",
+      "last": { "id": 97, "attempt": 1, "workflow": "docs.yml", "name": "Docs", "event": "push", "reference": "main", "state": "success", "url": "https://github.com/acme/app/actions/runs/97", "jobs": [] } }
+  ],
   "green": false
 }
 ```
@@ -123,12 +155,16 @@ $ furca checks --json
 | `runs[].jobs[]` | The jobs that did not end well; empty for a run that did, and on Forgejo. |
 | `runs[].jobs[].step` | The step the job failed at, or `null`. |
 | `runs[].jobs[].log` | The lines of its log that say why, for the first four jobs that failed. |
-| `green` | At least one run, every run ended, and none failed, was cancelled by hand or had no machine. |
+| `silent[]` | The workflows that a push to the branch starts and that have [no run on the commit](#a-workflow-with-no-run-on-the-commit). |
+| `silent[].commit` | The commit under this one that the workflow last ran on, or `null`. |
+| `silent[].last` | That run, in the shape of `runs[]`, or `null`. |
+| `green` | At least one run, every run ended, and none failed, was cancelled by hand or had no machine - and neither did the last run of a silent workflow. |
 
 ## Exit status
 
 `0` when the commit is green, `1` when it is not - a run failed, had no
-machine, is still going, or there are none - and `2` when the forge could not
+machine, is still going, or there are none, or a workflow with no run here is not
+green below - and `2` when the forge could not
 be asked. `--rerun` without `--wait` is `0` once the runs are started.
 
 ## Options

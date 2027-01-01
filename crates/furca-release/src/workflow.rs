@@ -101,6 +101,47 @@ pub(crate) fn starts(text: &str, tag: &str) -> Result<Starts, String> {
     }
 }
 
+/// Whether a push to `branch` can start the workflow `text`. What its
+/// `paths` say of one push is not read here: they may leave it out. A text
+/// that is no workflow starts on nothing.
+pub(crate) fn starts_on_branch(text: &str, branch: &str) -> bool {
+    let Some(doc) = YamlLoader::load_from_str(text)
+        .ok()
+        .and_then(|docs| docs.into_iter().next())
+    else {
+        return false;
+    };
+    let push = match &doc["on"] {
+        Yaml::String(event) => return event == "push",
+        Yaml::Array(list) => return list.iter().any(|e| e.as_str() == Some("push")),
+        Yaml::Hash(map) => match map.get(&Yaml::String("push".to_owned())) {
+            Some(push) => push,
+            None => return false,
+        },
+        _ => return false,
+    };
+    let list = |key: &str| -> Option<Vec<String>> {
+        match &push[key] {
+            Yaml::BadValue => None,
+            Yaml::String(one) => Some(vec![one.clone()]),
+            Yaml::Array(many) => Some(
+                many.iter()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect(),
+            ),
+            _ => Some(Vec::new()),
+        }
+    };
+    if let Some(taken) = list("branches") {
+        return included(&taken, branch);
+    }
+    if let Some(ignored) = list("branches-ignore") {
+        return !ignored.iter().any(|p| matches(p, branch));
+    }
+    // A filter of tags alone keeps branches out.
+    list("tags").is_none() && list("tags-ignore").is_none()
+}
+
 /// Puts `push: tags: ['v*']` into the `on:` of a workflow whose trigger is
 /// held, keeping every other line as it was. Handles `on: event`,
 /// `on: [a, b]` and a block map under `on:`; `Err` for any other shape.
@@ -453,6 +494,36 @@ mod tests {
         );
         assert!(starts("name: x\n", "v1.0.0").is_err());
         assert!(starts("on: [unclosed\n", "v1.0.0").is_err());
+    }
+
+    #[test]
+    fn a_workflow_says_whether_a_push_to_a_branch_starts_it() {
+        for (text, main, next) in [
+            ("on: push\n", true, true),
+            ("on: [push, pull_request]\n", true, true),
+            ("on: pull_request\n", false, false),
+            ("on:\n  push:\n  workflow_dispatch:\n", true, true),
+            ("on:\n  push:\n    branches: [main]\n", true, false),
+            ("on:\n  push:\n    branches: main\n", true, false),
+            ("on:\n  push:\n    branches: ['**', '!main']\n", false, true),
+            ("on:\n  push:\n    branches-ignore: [main]\n", false, true),
+            ("on:\n  push:\n    paths-ignore: ['docs/**']\n", true, true),
+            ("on:\n  push:\n    paths: [docs/**]\n", true, true),
+            ("on:\n  push:\n    tags: ['v*']\n", false, false),
+            ("on:\n  push:\n    tags-ignore: ['v0*']\n", false, false),
+            (
+                "on:\n  push:\n    branches: [main]\n    tags: ['v*']\n",
+                true,
+                false,
+            ),
+            ("on:\n  schedule:\n    - cron: '0 3 * * *'\n", false, false),
+            ("on:\n  workflow_run:\n    workflows: [CI]\n", false, false),
+            ("jobs: {}\n", false, false),
+            ("on: [push\n", false, false),
+        ] {
+            assert_eq!(starts_on_branch(text, "main"), main, "main: {text}");
+            assert_eq!(starts_on_branch(text, "next"), next, "next: {text}");
+        }
     }
 
     #[test]

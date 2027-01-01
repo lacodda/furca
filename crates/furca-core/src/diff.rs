@@ -545,6 +545,40 @@ impl Repository {
         Ok(Some(blob.data.clone()))
     }
 
+    /// The names of the files right in the directory `dir` of the commit
+    /// `revision` names, in order; none when it has no such directory.
+    pub fn files_in(&self, revision: &str, dir: &str) -> Result<Vec<String>, Error> {
+        let id = self.resolve(revision)?;
+        let failed = |source: Source| Error::Diff {
+            path: dir.to_owned(),
+            source,
+        };
+        let root = self
+            .inner
+            .find_commit(id)
+            .and_then(|commit| commit.tree())
+            .map_err(|e| failed(e.into()))?;
+        let Some(entry) = root
+            .lookup_entry(dir.split('/'))
+            .map_err(|e| failed(e.into()))?
+            .filter(|entry| entry.mode().is_tree())
+        else {
+            return Ok(Vec::new());
+        };
+        let tree = self
+            .inner
+            .find_tree(entry.object_id())
+            .map_err(|e| failed(e.into()))?;
+        let mut names = Vec::new();
+        for entry in tree.iter() {
+            let entry = entry.map_err(|e| failed(e.into()))?;
+            if entry.mode().is_blob() {
+                names.push(entry.filename().to_string());
+            }
+        }
+        Ok(names)
+    }
+
     /// The entry at `path` in commit `id`'s tree, with its kind; `None`
     /// when there is nothing there or it is a directory.
     pub(crate) fn entry_at(

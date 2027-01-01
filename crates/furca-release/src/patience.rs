@@ -181,6 +181,14 @@ impl<T: Forge + ?Sized> Forge for Patient<'_, T> {
         self.patience.ask(|| self.asked.newest_of(run))
     }
 
+    fn workflows(&self) -> Result<Option<Vec<String>>, Unanswered> {
+        self.patience.ask(|| self.asked.workflows())
+    }
+
+    fn last_runs(&self, workflow: &str, branch: &str) -> Result<Vec<(String, Run)>, Unanswered> {
+        self.patience.ask(|| self.asked.last_runs(workflow, branch))
+    }
+
     fn log(&self, job: &Job) -> Result<String, Unanswered> {
         self.patience.ask(|| self.asked.log(job))
     }

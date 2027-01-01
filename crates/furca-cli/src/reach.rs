@@ -189,12 +189,23 @@ pub(crate) fn push(
             let forge =
                 forge(&url, provider_of(&repo)).ok_or_else(|| not_a_forge(&pushed.remote, &url))?;
             let there = pushed.to.trim_start_matches("refs/heads/").to_owned();
-            pushes.ci = Some(checks::wait(
-                &checks::patient(forge.as_ref()),
+            let forge = checks::patient(forge.as_ref());
+            let mut ci = checks::wait(
+                &forge,
                 &pushed.commit,
                 &|run| run.reference.as_deref() == Some(there.as_str()),
                 &[],
-            )?);
+            )?;
+            let green = ci.green();
+            ci.heed(checks::unheard(
+                &forge,
+                &repo,
+                &pushed.commit,
+                &there,
+                &ci.runs,
+                green,
+            ));
+            pushes.ci = Some(ci);
         }
     }
 

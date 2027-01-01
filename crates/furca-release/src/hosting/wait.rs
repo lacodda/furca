@@ -263,7 +263,7 @@ impl Watch<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::super::{Job, Listed, Page};
@@ -271,7 +271,7 @@ mod tests {
 
     /// A forge that answers from a script, one answer per question about the
     /// runs; the last one stands for good.
-    struct Scripted {
+    pub(in crate::hosting) struct Scripted {
         answers: RefCell<Vec<Vec<Run>>>,
         jobs: Vec<Job>,
         reruns: Cell<usize>,
@@ -279,6 +279,10 @@ mod tests {
         /// What the newest run of a workflow is, by question; none stands for
         /// a commit nothing was pushed after.
         newest: RefCell<Vec<Run>>,
+        /// The workflows it starts; `None` for a forge that cannot be asked.
+        pub(in crate::hosting) workflows: Option<Vec<String>>,
+        /// The last runs of every workflow, each with its commit.
+        pub(in crate::hosting) last: Vec<(String, Run)>,
     }
 
     impl Forge for Scripted {
@@ -300,6 +304,17 @@ mod tests {
                 1 => Some(newest[0].clone()),
                 _ => Some(newest.remove(0)),
             })
+        }
+        fn workflows(&self) -> Result<Option<Vec<String>>, Unanswered> {
+            Ok(self.workflows.clone())
+        }
+        fn last_runs(
+            &self,
+            workflow: &str,
+            _branch: &str,
+        ) -> Result<Vec<(String, Run)>, Unanswered> {
+            let of_it = |(_, run): &&(String, Run)| run.workflow == workflow;
+            Ok(self.last.iter().filter(of_it).cloned().collect())
         }
         fn log(&self, _job: &Job) -> Result<String, Unanswered> {
             Ok(String::new())
@@ -363,7 +378,7 @@ mod tests {
         }
     }
 
-    fn run(workflow: &str, state: State) -> Run {
+    pub(in crate::hosting) fn run(workflow: &str, state: State) -> Run {
         attempt(workflow, state, 1)
     }
 
@@ -389,13 +404,15 @@ mod tests {
     }
 
     impl Scripted {
-        fn new(answers: Vec<Vec<Run>>, jobs: Vec<Job>) -> Scripted {
+        pub(in crate::hosting) fn new(answers: Vec<Vec<Run>>, jobs: Vec<Job>) -> Scripted {
             Scripted {
                 answers: RefCell::new(answers),
                 jobs,
                 reruns: Cell::new(0),
                 takes_reruns: true,
                 newest: RefCell::default(),
+                workflows: None,
+                last: Vec::new(),
             }
         }
 

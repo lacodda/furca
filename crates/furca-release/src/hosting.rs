@@ -22,9 +22,11 @@ use crate::config::Provider;
 use crate::patience::Unanswered;
 
 mod job;
+mod silent;
 mod wait;
 
 pub use job::{Job, excerpt, failures, lacked_machines};
+pub use silent::{Silent, WORKFLOWS, silent, starts_on_push};
 pub use wait::{Pace, Waited, Watch, replaced, states};
 
 /// The longest a forge is taken at its word about when to ask again: GitHub
@@ -146,6 +148,15 @@ pub trait Forge {
     /// same event and reference; `None` when there is none, or the forge is
     /// not one that can be asked.
     fn newest_of(&self, run: &Run) -> Result<Option<Run>, Unanswered>;
+
+    /// The file names of the workflows the forge would start: one that was
+    /// switched off is not among them. `None` when the forge is not one that
+    /// can be asked.
+    fn workflows(&self) -> Result<Option<Vec<String>>, Unanswered>;
+
+    /// The last runs of `workflow` on `branch`, whatever started them, the
+    /// newest first and a hundred at most: each with the commit it ran on.
+    fn last_runs(&self, workflow: &str, branch: &str) -> Result<Vec<(String, Run)>, Unanswered>;
 
     /// The whole log of `job`.
     fn log(&self, job: &Job) -> Result<String, Unanswered>;
@@ -513,6 +524,30 @@ impl Forge for Http {
                     .map(str::to_owned);
                 newest
             }))
+    }
+
+    fn workflows(&self) -> Result<Option<Vec<String>>, Unanswered> {
+        if self.place.provider != Provider::Github {
+            return Ok(None);
+        }
+        let path = format!("{}/actions/workflows?per_page=100", self.repo_path());
+        Ok(self.get(&path)?.map(|body| github_workflows(&body)))
+    }
+
+    fn last_runs(&self, workflow: &str, branch: &str) -> Result<Vec<(String, Run)>, Unanswered> {
+        if self.place.provider != Provider::Github {
+            return Ok(Vec::new());
+        }
+        let path = format!(
+            "{}/actions/workflows/{}/runs?branch={}&per_page=100",
+            self.repo_path(),
+            in_query(workflow),
+            in_query(branch)
+        );
+        Ok(self
+            .get(&path)?
+            .map(|body| github_last_runs(&body))
+            .unwrap_or_default())
     }
 
     fn log(&self, job: &Job) -> Result<String, Unanswered> {
@@ -915,6 +950,32 @@ fn github_runs(body: &serde_json::Value) -> Vec<(String, Run)> {
     out
 }
 
+/// The runs of `body` as GitHub orders them, the newest first, each with its
+/// commit.
+fn github_last_runs(body: &serde_json::Value) -> Vec<(String, Run)> {
+    let commits = body
+        .get("workflow_runs")
+        .and_then(|r| r.as_array())
+        .into_iter()
+        .flatten()
+        .map(|run| text(run, "head_sha"));
+    commits
+        .zip(github_runs(body).into_iter().map(|(_, run)| run))
+        .collect()
+}
+
+/// The file names of the workflows GitHub starts: those nobody switched off,
+/// and that it did not itself for want of any activity.
+fn github_workflows(body: &serde_json::Value) -> Vec<String> {
+    body.get("workflows")
+        .and_then(|w| w.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|w| text(w, "state") == "active")
+        .filter_map(|w| text(w, "path").rsplit('/').next().map(str::to_owned))
+        .collect()
+}
+
 /// `workflow_runs` of Forgejo's `actions/runs`. Forgejo keeps one status
 /// for both the progress and the outcome.
 fn forgejo_runs(body: &serde_json::Value, sha: &str) -> Vec<(String, Run)> {
@@ -1087,6 +1148,34 @@ mod tests {
             ]
         );
         assert_eq!(runs[1].reference.as_deref(), Some("v1.0.0"));
+    }
+
+    #[test]
+    fn github_says_which_workflows_it_starts_and_where_each_last_ran() {
+        let body = serde_json::json!({ "total_count": 3, "workflows": [
+            { "id": 1, "name": "CI", "path": ".github/workflows/ci.yml", "state": "active" },
+            { "id": 2, "name": "Old", "path": ".github/workflows/old.yml", "state": "disabled_manually" },
+            { "id": 3, "name": "Night", "path": ".github/workflows/night.yml", "state": "disabled_inactivity" }
+        ]});
+        assert_eq!(github_workflows(&body), ["ci.yml"]);
+
+        let body = serde_json::json!({ "workflow_runs": [
+            { "id": 3, "path": ".github/workflows/ci.yml", "event": "schedule", "head_branch": "main", "head_sha": "ccc",
+              "status": "queued", "conclusion": null },
+            { "id": 2, "path": ".github/workflows/ci.yml", "event": "push", "head_branch": "main", "head_sha": "bbb",
+              "status": "completed", "conclusion": "failure" }
+        ]});
+        let last: Vec<(String, State)> = github_last_runs(&body)
+            .into_iter()
+            .map(|(commit, run)| (commit, run.state))
+            .collect();
+        assert_eq!(
+            last,
+            [
+                ("ccc".to_owned(), State::Pending),
+                ("bbb".to_owned(), State::Failure)
+            ]
+        );
     }
 
     #[test]

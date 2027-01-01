@@ -58,7 +58,10 @@ one the branch goes to by default, not on each mirror. Progress goes to
 standard error; the answer goes to standard output. A connection that breaks and
 a forge with no machine free do not end the wait, and under a run that failed
 stands [why](/furca/reference/checks/): the job, the step and the lines of its
-log.
+log. A workflow that the push does not start, because its `paths` leave the
+commit out, is shown with [its last run on a commit
+below](/furca/reference/checks/#a-workflow-with-no-run-on-the-commit), and CI is no
+greener than that.
 
 ## Forges
 
@@ -95,7 +98,8 @@ $ furca push --wait-ci --json
     "outcome": "green",
     "runs": [
       { "id": 1, "attempt": 1, "workflow": "ci.yml", "name": "CI", "event": "push", "reference": "main", "state": "success", "url": "https://github.com/acme/app/actions/runs/1", "jobs": [] }
-    ]
+    ],
+    "silent": []
   }
 }
 ```
@@ -106,6 +110,7 @@ $ furca push --wait-ci --json
 | `failed[]` | Each remote that refused, with git's words in `error`. |
 | `ci` | `null` without `--wait-ci`. |
 | `ci.outcome` | `green` - every run ended and none failed; `red` - one failed or was cancelled; `dropped` - the forge had no machine for one, and none after it was started again; `missing` - no run started within five minutes (with `missing`, the workflows that never appeared); `timeout` - runs were still going after two hours. |
+| `ci.silent[]` | The workflows with no run on the commit, as in [checks](/furca/reference/checks/#json): one that is not green below makes the outcome `red`, `dropped` or `timeout`. |
 | `ci.runs[]` | As in [checks](/furca/reference/checks/#json): `state` is `pending`, `success`, `skipped`, `cancelled`, `dropped` or `failure`, and `jobs` say why. |
 
 ## Exit status

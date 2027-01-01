@@ -494,6 +494,32 @@ fn a_file_is_read_at_a_revision_as_its_bytes() {
 }
 
 #[test]
+fn a_directory_of_a_commit_names_the_files_right_in_it() {
+    let fixture = Fixture::new();
+    fixture.write(".ci/flows/test.yml", "a\n");
+    fixture.write(".ci/flows/docs.yml", "b\n");
+    fixture.write(".ci/flows/parts/shared.yml", "c\n");
+    let first = fixture.commit("first");
+    fixture.write(".ci/flows/late.yml", "d\n");
+    fixture.commit("second");
+
+    let repo = fixture.open();
+    let read = |revision: &str, dir: &str| repo.files_in(revision, dir).expect("read");
+    assert_eq!(read(&first, ".ci/flows"), ["docs.yml", "test.yml"]);
+    assert_eq!(
+        read("HEAD", ".ci/flows"),
+        ["docs.yml", "late.yml", "test.yml"]
+    );
+    let none: [&str; 0] = [];
+    assert_eq!(read("HEAD", ".ci/missing"), none);
+    assert_eq!(
+        read("HEAD", ".ci/flows/test.yml"),
+        none,
+        "a file holds none"
+    );
+}
+
+#[test]
 fn a_file_history_follows_the_file_through_its_renames() {
     let fixture = Fixture::new();
     fixture.write("draft.md", lines(30, "thought"));

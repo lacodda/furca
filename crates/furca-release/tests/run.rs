@@ -559,6 +559,14 @@ impl Forge for FakeForge {
         }))
     }
 
+    fn workflows(&self) -> Result<Option<Vec<String>>, Unanswered> {
+        Ok(None)
+    }
+
+    fn last_runs(&self, _workflow: &str, _branch: &str) -> Result<Vec<(String, Run)>, Unanswered> {
+        Ok(Vec::new())
+    }
+
     fn log(&self, _job: &Job) -> Result<String, Unanswered> {
         Ok(self.0.log.borrow().clone())
     }
