@@ -74,7 +74,7 @@ curl -fsSL https://raw.githubusercontent.com/lacodda/furca/main/tools/install.sh
 
 ## Status
 
-**v0.22.0**, before 1.0: a command or a key may still change between minor versions. The CLI and the release engine install from the release; the window - history, staging, commits, remotes, merges, rebases, releases - is built from a checkout until its installers are out. See the [CHANGELOG](https://github.com/lacodda/furca/blob/main/CHANGELOG.md).
+**v0.23.0**, before 1.0: a command or a key may still change between minor versions. The CLI and the release engine install from the release; the window - history, staging, commits, remotes, merges, rebases, releases - is built from a checkout until its installers are out. See the [CHANGELOG](https://github.com/lacodda/furca/blob/main/CHANGELOG.md).
 
 ## Documentation
 

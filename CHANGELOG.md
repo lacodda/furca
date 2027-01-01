@@ -8,6 +8,27 @@ last release, which follow [Conventional Commits](https://www.conventionalcommit
 $ git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
 ```
 
+## [0.23.0] - 2027-01-01
+
+### Bug Fixes
+- Go on from the commit that mends another workflow
+- Keep a commit's outcome while its form is away
+- Pass over no hunk when staging hunk by hunk
+
+### Documentation
+- Say the status in a paragraph, and name what an agent reads
+
+### Features
+- Name the workflows a commit has no run of
+- Take the files each version makes for the first time
+- Draw a stash entry as one row
+- Walk a commit's change and reach the commit by keys
+- Open a terminal, zoom, and hide the details
+- Reach hunks from the lists, and the list by a key
+
+### Testing
+- Know the webview for no type on the wire
+
 ## [0.22.0] - 2026-12-31
 
 ### Bug Fixes
