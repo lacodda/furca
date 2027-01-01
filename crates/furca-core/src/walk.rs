@@ -58,6 +58,8 @@ pub(crate) struct Walk {
     listed: usize,
     /// The parents of the commit listed last, in order.
     parents: Vec<ObjectId>,
+    /// Commits followed to their first parent alone.
+    straight: Vec<ObjectId>,
 }
 
 impl Walk {
@@ -71,7 +73,15 @@ impl Walk {
             sequence: 0,
             listed: 0,
             parents: Vec::new(),
+            straight: Vec::new(),
         }
+    }
+
+    /// Follows the commits `ids` to their first parent alone, as if they had
+    /// no other.
+    pub(crate) fn keep_straight(&mut self, mut ids: Vec<ObjectId>) {
+        ids.sort_unstable();
+        self.straight = ids;
     }
 
     /// Adds a starting point. A tip that is not a commit — a tag on a tree or
@@ -209,6 +219,14 @@ impl Walk {
 
     fn parent_ids(&self, repo: &gix::Repository, node: u32) -> Result<Vec<ObjectId>, Error> {
         let id = self.nodes[node as usize].id;
+        let mut parents = self.all_parent_ids(repo, id)?;
+        if self.straight.binary_search(&id).is_ok() {
+            parents.truncate(1);
+        }
+        Ok(parents)
+    }
+
+    fn all_parent_ids(&self, repo: &gix::Repository, id: ObjectId) -> Result<Vec<ObjectId>, Error> {
         if let Some(graph) = &self.graph
             && let Some(commit) = graph.commit_by_id(id)
         {

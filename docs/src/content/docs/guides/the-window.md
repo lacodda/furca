@@ -99,7 +99,8 @@ the graph to its commit.
 ## The graph
 
 Beside the column is the history, in the order `git log --all --date-order`
-lists it: a commit is never below one of its parents, and among the commits
+lists it, with every stash entry on the commit it was made on - one row each,
+without the commits git keeps an entry's index and untracked files in. A commit is never below one of its parents, and among the commits
 that could come next the newest goes first. Each line of descent is a lane of
 its own colour, and a branch keeps its lane from its tip down to where it forked
 off, so the eye can follow it. A hollow dot is a merge; the commit `HEAD` is on

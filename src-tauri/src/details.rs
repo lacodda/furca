@@ -12,13 +12,22 @@ use crate::commands::off_thread;
 use crate::measure;
 
 /// The commit `id` of the repository at `path`: who made it, the whole
-/// message and the files it changed against its first parent.
+/// message and the files it changed against its first parent. Of a stash entry
+/// the commit it was made on is its one parent: the others are where git keeps
+/// it, and the graph has no row for them.
 #[tauri::command]
 pub async fn details(path: String, id: String) -> Result<Details, String> {
     off_thread(move || {
-        Repository::at(&path)
-            .and_then(|repo| repo.details(&id))
-            .map_err(|e| e.to_string())
+        let read = || -> Result<Details, furca_core::Error> {
+            let repo = Repository::at(&path)?;
+            let mut details = repo.details(&id)?;
+            let commit = &mut details.commit;
+            if commit.parents.len() > 1 && repo.stashes()?.iter().any(|s| s.commit == commit.id) {
+                commit.parents.truncate(1);
+            }
+            Ok(details)
+        };
+        read().map_err(|e| e.to_string())
     })
     .await
 }

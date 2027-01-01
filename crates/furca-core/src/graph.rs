@@ -89,6 +89,8 @@ pub struct Graph {
     /// The commits the walk started from, sorted: what the refs pointed at
     /// when the graph was begun.
     starts: Vec<ObjectId>,
+    /// The stash entries when the graph was begun, sorted.
+    stashes: Vec<ObjectId>,
     /// `None` once the history is laid out to its end.
     walk: Option<Walk>,
     lanes: Lanes,
@@ -122,22 +124,32 @@ struct Change {
 impl Repository {
     /// Begins the graph of the history from `tips`. Nothing is laid out
     /// until [`Graph::extend`] asks for rows.
+    ///
+    /// A stash entry is one row on the commit it was made on. The commits git
+    /// keeps its index and its untracked files in - `index on main`,
+    /// `untracked files on main` - are how it is stored, not history, and are
+    /// left out. With [`Tips::All`] every entry is drawn, not only the one
+    /// `refs/stash` points at.
     pub fn graph(&self, tips: Tips) -> Result<Graph, Error> {
-        let mut starts = self.tips(&tips)?;
+        let mut stashes = self.stash_ids()?;
+        let mut starts = self.graph_starts(&tips, &stashes)?;
         let commit_graph = self
             .inner
             .commit_graph_if_enabled()
             .map_err(wrap(Error::Walk))?;
         let mut walk = Walk::new(commit_graph);
+        walk.keep_straight(stashes.clone());
         for &id in &starts {
             walk.start(&self.inner, id)?;
         }
         starts.sort_unstable();
         starts.dedup();
+        stashes.sort_unstable();
         let more = walk.has_more();
         Ok(Graph {
             tips,
             starts,
+            stashes,
             walk: more.then_some(walk),
             lanes: Lanes::default(),
             ids: Vec::new(),
@@ -152,7 +164,8 @@ impl Repository {
     /// a commit, a fetch, a new branch or a moved tag changed what it starts
     /// from, or a revision it was begun from names nothing any more.
     pub fn graph_is_current(&self, graph: &Graph) -> Result<bool, Error> {
-        let mut starts = match self.tips(&graph.tips) {
+        let stashes = self.stash_ids()?;
+        let mut starts = match self.graph_starts(&graph.tips, &stashes) {
             Ok(starts) => starts,
             Err(Error::Revision { .. }) => return Ok(false),
             Err(error) => return Err(error),
@@ -160,6 +173,24 @@ impl Repository {
         starts.sort_unstable();
         starts.dedup();
         Ok(starts == graph.starts)
+    }
+
+    /// Where the graph from `tips` starts: the refs, and of the stash the
+    /// entries under the first as well, which no ref points at.
+    fn graph_starts(&self, tips: &Tips, stashes: &[ObjectId]) -> Result<Vec<ObjectId>, Error> {
+        let mut starts = self.tips(tips)?;
+        if *tips == Tips::All {
+            starts.extend(stashes);
+        }
+        Ok(starts)
+    }
+
+    fn stash_ids(&self) -> Result<Vec<ObjectId>, Error> {
+        let entries = self.stashes()?;
+        Ok(entries
+            .iter()
+            .filter_map(|stash| ObjectId::from_hex(stash.commit.as_bytes()).ok())
+            .collect())
     }
 }
 
@@ -263,13 +294,20 @@ impl Graph {
             .collect()
     }
 
-    /// The commits of the rows in `range`, as far as they are laid out.
+    /// The commits of the rows in `range`, as far as they are laid out; a
+    /// stash entry with the one parent it is drawn on.
     pub fn commits(&self, repo: &Repository, range: Range<usize>) -> Result<Vec<Commit>, Error> {
         let end = range.end.min(self.ids.len());
         let start = range.start.min(end);
         self.ids[start..end]
             .iter()
-            .map(|&id| repo.read_commit(id))
+            .map(|&id| {
+                let mut commit = repo.read_commit(id)?;
+                if self.stashes.binary_search(&id).is_ok() {
+                    commit.parents.truncate(1);
+                }
+                Ok(commit)
+            })
             .collect()
     }
 

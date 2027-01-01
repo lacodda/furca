@@ -87,6 +87,21 @@ impl Repo {
     }
 }
 
+/// Puts a new file away in the stash, and says the entry's commit.
+fn stash(repo: &Repo, name: &str, minute: i64) -> String {
+    std::fs::write(repo.path().join(name), "half done\n").expect("written");
+    let push = [
+        "stash",
+        "push",
+        "--quiet",
+        "--include-untracked",
+        "-m",
+        name,
+    ];
+    repo.git_at(&push, minute);
+    repo.git(&["rev-parse", "refs/stash"]).trim().to_owned()
+}
+
 /// The graph from `tips`, laid out to its end.
 fn whole(repo: &Repository, tips: Tips) -> Graph {
     let mut graph = repo.graph(tips).expect("a graph begins");
@@ -646,6 +661,46 @@ fn a_graph_of_one_branch_holds_only_its_history() {
         error.is_err(),
         "a name that names nothing is an error, not an empty graph"
     );
+}
+
+#[test]
+fn a_stash_entry_is_one_row_on_the_commit_it_was_made_on() {
+    let repo = Repo::new();
+    let a = repo.commit("main", &[], "a", 1);
+    repo.git(&["reset", "--quiet", "--hard", "main"]);
+    let first = stash(&repo, "first", 2);
+    let b = repo.commit("main", &[&a], "b", 3);
+    repo.git(&["reset", "--quiet", "--hard", "main"]);
+    let second = stash(&repo, "second", 4);
+
+    let opened = repo.open();
+    let all = whole(&opened, Tips::All);
+    check(&opened, &all);
+    let commits = all.commits(&opened, 0..all.len()).expect("read");
+    let ids: Vec<&str> = commits.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [&second, &b, &first, &a],
+        "no `index on`, no `untracked files on`"
+    );
+    assert_eq!(commits[0].parents, [b.as_str()]);
+    assert_eq!(commits[2].parents, [a.as_str()]);
+
+    // `git log --all` lists what git keeps, and so does the log.
+    let log = opened.log(Tips::All, 100).expect("log");
+    assert!(
+        log.commits
+            .iter()
+            .any(|c| c.subject.starts_with("index on main"))
+    );
+
+    // An entry dropped from under the first is gone from the graph too.
+    repo.git(&["stash", "drop", "--quiet", "stash@{1}"]);
+    let opened = repo.open();
+    assert!(!opened.graph_is_current(&all).unwrap());
+    let all = whole(&opened, Tips::All);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all.position(&first), None);
 }
 
 #[test]
