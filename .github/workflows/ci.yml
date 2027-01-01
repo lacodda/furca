@@ -330,7 +330,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ env.TARGET }}
+      # The cache knows a system by its name and not by its release: what the
+      # other jobs compiled on a newer Ubuntu asks for a glibc this one has not.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-22.04' || '' }}
       - run: pnpm install --frozen-lockfile
       - name: Build and bundle the window
         shell: bash
