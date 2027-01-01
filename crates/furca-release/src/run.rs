@@ -1303,20 +1303,24 @@ impl Release {
     }
 
     /// Whether CI has nothing good to say of the commit `pushed`: its run
-    /// failed, was cancelled by a person or a newer push, or never was. Such a
+    /// failed, was cancelled by a person or a newer push, or never was, or
+    /// another workflow failed on it, while ours may still be going. Such a
     /// commit is mended by a new one. A run still going, passed or left
-    /// without a machine is the release's.
+    /// without a machine is the release's. Another workflow cancelled is no
+    /// word against it: a newer push does that to the ones it overtakes.
     fn needs_a_new_commit(
         &self,
         state: &Checkpoint,
         forge: &dyn Forge,
         pushed: &str,
     ) -> Result<bool, Error> {
-        let ours = forge.runs(pushed)?.into_iter().find(|run| {
-            run.workflow == self.config.ci.workflow
-                && run.reference.as_deref() == Some(state.branch.as_str())
-        });
-        Ok(ours.is_none_or(|run| run.state.red()))
+        let runs = forge.runs(pushed)?;
+        let (ours, others): (Vec<_>, Vec<_>) = runs
+            .iter()
+            .filter(|run| run.reference.as_deref() == Some(state.branch.as_str()))
+            .partition(|run| run.workflow == self.config.ci.workflow);
+        Ok(ours.first().is_none_or(|run| run.state.red())
+            || others.iter().any(|run| run.state == State::Failure))
     }
 
     fn push(

@@ -390,6 +390,9 @@ struct World {
     unseen: RefCell<Vec<String>>,
     /// Commits CI failed on, however it ends on the others.
     failed: RefCell<Vec<String>>,
+    /// The commit another workflow failed on; an empty one is the first it is
+    /// asked about.
+    audit_failed: RefCell<Option<String>>,
     /// Where a CI that releases in one pass sets the tag once it is asked
     /// about, and in which repository.
     sets_tag: RefCell<Option<(PathBuf, String)>>,
@@ -450,6 +453,7 @@ impl World {
             reruns: Cell::new(0),
             unseen: RefCell::new(Vec::new()),
             failed: RefCell::new(Vec::new()),
+            audit_failed: RefCell::new(None),
             sets_tag: RefCell::new(None),
             drafts: Cell::new(0),
             given_up: RefCell::new(Vec::new()),
@@ -519,6 +523,17 @@ impl Forge for FakeForge {
             ),
             run("release.yml", &self.0.tag.borrow(), self.0.release.get()),
         ];
+        if let Some(failed) = self.0.audit_failed.borrow_mut().as_mut() {
+            if failed.is_empty() {
+                sha.clone_into(failed);
+            }
+            let state = if failed == sha {
+                State::Failure
+            } else {
+                State::Success
+            };
+            runs.push(run("audit.yml", self.0.branch.get(), state));
+        }
         // The tag of an early build starts no publish of packages.
         if !self.0.tag.borrow().contains('-') {
             runs.push(run(
@@ -1672,6 +1687,28 @@ fn a_commit_ci_never_ran_on_gives_way_to_the_next() {
     world.ci.set(State::Success);
     world.unseen.borrow_mut().push(first);
     pair.commit("ci: cover the branch", NOW);
+    let (report, said) = go(&pair, &world, Mode::Resume);
+    assert!(report.released, "{report:#?}\n{said:#?}");
+    assert_eq!(pair.origin(&["rev-parse", "v0.3.0^{commit}"]), pair.head());
+}
+
+/// Another workflow failed while CI was still going: the word is to fix it with
+/// a new commit, and that commit is the one the release goes on from.
+#[test]
+fn a_commit_another_workflow_failed_on_gives_way_to_the_next() {
+    let pair = Pair::new(PASS);
+    let world = World::new(&pair);
+    world.ci.set(State::Pending);
+    *world.audit_failed.borrow_mut() = Some(String::new());
+    let (report, _) = go(&pair, &world, Mode::Run);
+    assert_eq!(stopped_at(&report), "ci", "{report:#?}");
+
+    // CI of that commit has still not ended.
+    pair.commit("fix: what the audit found", NOW);
+    let (report, _) = go(&pair, &world, Mode::Resume);
+    assert_eq!(status(&report, "push"), StepStatus::Done, "{report:#?}");
+
+    world.ci.set(State::Success);
     let (report, said) = go(&pair, &world, Mode::Resume);
     assert!(report.released, "{report:#?}\n{said:#?}");
     assert_eq!(pair.origin(&["rev-parse", "v0.3.0^{commit}"]), pair.head());
