@@ -64,10 +64,11 @@
       "door": "window",
       "what": "A file is saved while 3 000 others are changed and its change is open in the window: from the save on the disk to the frame that shows the new change",
       "layout": "10k-files, 3k changed",
-      "limit": null,
+      "limit": 300,
       "unit": "ms",
       "status": "measured",
-      "note": "Not promised yet: measured since v0.24. Sixty milliseconds of it are waited on purpose, for the rest of a save that touches several files."
+      "unpromised_on": ["macos"],
+      "note": "Sixty milliseconds of it are waited on purpose, for the rest of a save that touches several files. Not promised on macOS, where the system itself tells of a saved file up to two hundred milliseconds later; the window's own part is the same there."
     },
     {
       "name": "status-after-save",
