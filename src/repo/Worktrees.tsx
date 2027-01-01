@@ -19,6 +19,7 @@ import { RowButton } from '@/components/ui/list-row'
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { api, failure } from '@/lib/api'
+import { useAsked } from '@/lib/asked'
 import type { Adrift } from '@/lib/generated/Adrift'
 import type { Beginning } from '@/lib/generated/Beginning'
 import type { Sidebar } from '@/lib/generated/Sidebar'
@@ -65,22 +66,27 @@ export function WorktreeDialogs({
   const shut = (open: boolean) => {
     if (!open) onDone()
   }
+  const asked = useAsked(asking?.kind)
   return (
     <>
-      <Dialog open={asking?.kind === 'start'} onOpenChange={shut}>
-        <DialogPopup size="lg">
-          {asking?.kind === 'start' && <StartForm path={path} sidebar={sidebar} onDone={onDone} />}
-        </DialogPopup>
-      </Dialog>
+      {asked('start') && (
+        <Dialog open={asking?.kind === 'start'} onOpenChange={shut}>
+          <DialogPopup size="lg">
+            {asking?.kind === 'start' && <StartForm path={path} sidebar={sidebar} onDone={onDone} />}
+          </DialogPopup>
+        </Dialog>
+      )}
       {/* Drawn afresh for each worktree: what was counted the last time one
           was asked about is not what it holds now. */}
-      <RemoveWorktree
-        key={asking?.kind === 'remove-worktree' ? asking.worktree.path : ''}
-        path={path}
-        worktree={asking?.kind === 'remove-worktree' ? asking.worktree : null}
-        onOpenChange={shut}
-      />
-      <LeaveAdrift path={path} asking={asking?.kind === 'adrift' ? asking : null} onAsk={onAsk} onOpenChange={shut} />
+      {asked('remove-worktree') && (
+        <RemoveWorktree
+          key={asking?.kind === 'remove-worktree' ? asking.worktree.path : ''}
+          path={path}
+          worktree={asking?.kind === 'remove-worktree' ? asking.worktree : null}
+          onOpenChange={shut}
+        />
+      )}
+      {asked('adrift') && <LeaveAdrift path={path} asking={asking?.kind === 'adrift' ? asking : null} onAsk={onAsk} onOpenChange={shut} />}
     </>
   )
 }

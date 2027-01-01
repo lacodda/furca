@@ -21,6 +21,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '@/c
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { api, failure } from '@/lib/api'
+import { useAsked, useOpened } from '@/lib/asked'
 import type { AbsorbTarget } from '@/lib/generated/AbsorbTarget'
 import type { Commit } from '@/lib/generated/Commit'
 import type { FileChange } from '@/lib/generated/FileChange'
@@ -54,20 +55,25 @@ export function RebaseDialogs({ path, asking, onDone }: { path: string; asking: 
   const shut = (open: boolean) => {
     if (!open) onDone()
   }
+  const asked = useAsked(asking?.kind)
   return (
     <>
-      <RebaseOnto path={path} asking={asking?.kind === 'rebase' ? asking : null} onOpenChange={shut} />
-      <Dialog open={asking?.kind === 'plan'} onOpenChange={shut}>
-        <DialogPopup size="xl">
-          {asking?.kind === 'plan' && <PlanForm key={asking.commit.id} path={path} asking={asking} onDone={onDone} />}
-        </DialogPopup>
-      </Dialog>
-      <Dialog open={asking?.kind === 'squash'} onOpenChange={shut}>
-        <DialogPopup size="lg">
-          {asking?.kind === 'squash' && <SquashForm key={asking.commit.id} path={path} asking={asking} onDone={onDone} />}
-        </DialogPopup>
-      </Dialog>
-      <AbsorbStaged path={path} asking={asking?.kind === 'absorb' ? asking : null} onOpenChange={shut} />
+      {asked('rebase') && <RebaseOnto path={path} asking={asking?.kind === 'rebase' ? asking : null} onOpenChange={shut} />}
+      {asked('plan') && (
+        <Dialog open={asking?.kind === 'plan'} onOpenChange={shut}>
+          <DialogPopup size="xl">
+            {asking?.kind === 'plan' && <PlanForm key={asking.commit.id} path={path} asking={asking} onDone={onDone} />}
+          </DialogPopup>
+        </Dialog>
+      )}
+      {asked('squash') && (
+        <Dialog open={asking?.kind === 'squash'} onOpenChange={shut}>
+          <DialogPopup size="lg">
+            {asking?.kind === 'squash' && <SquashForm key={asking.commit.id} path={path} asking={asking} onDone={onDone} />}
+          </DialogPopup>
+        </Dialog>
+      )}
+      {asked('absorb') && <AbsorbStaged path={path} asking={asking?.kind === 'absorb' ? asking : null} onOpenChange={shut} />}
     </>
   )
 }
@@ -510,6 +516,7 @@ export function AbsorbLines({
   onOpenChange: (open: boolean) => void
 }) {
   const open = picks !== null && file !== null
+  if (!useOpened(open)) return null
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup size="lg">

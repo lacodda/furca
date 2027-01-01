@@ -11,6 +11,7 @@ import type { ReleaseNote } from '@/components/ui/release-notes'
 import { UpdateChannel } from '@/components/ui/update-channel'
 import { UpdateDialog, type UpdateProgress } from '@/components/ui/update-dialog'
 import { UpdateStatus, type UpdateState } from '@/components/ui/update-status'
+import { useAsked } from '@/lib/asked'
 import type { UpdateOffer } from '@/lib/generated/UpdateOffer'
 import type { UpdateStanding } from '@/lib/generated/UpdateStanding'
 import { blocksOf, piecesOf } from '@/lib/release-notes'
@@ -34,10 +35,11 @@ import { directory } from '@/lib/worktrees'
  * by the button in the offer.
  */
 export function Updates() {
+  const asked = useAsked(useUpdates().screen)
   return (
     <>
-      <StandingDialog />
-      <OfferDialog />
+      {asked('standing') && <StandingDialog />}
+      {asked('offer') && <OfferDialog />}
     </>
   )
 }

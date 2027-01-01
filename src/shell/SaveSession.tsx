@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { useOpened } from '@/lib/asked'
 import type { Session } from '@/lib/generated/Session'
 
 /**
@@ -41,6 +42,7 @@ export function SaveSession({
     setName('')
   }
 
+  if (!useOpened(open)) return null
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup size="sm">

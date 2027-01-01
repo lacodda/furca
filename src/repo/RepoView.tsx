@@ -14,6 +14,7 @@ import { api } from '@/lib/api'
 import { positionOf, rowAt, searchGraph, showBranch, useGraph } from '@/lib/graph'
 import { labelsByCommit, nextMatch, type Label } from '@/lib/graph-labels'
 import { useFileView, current as filePosition } from '@/lib/file-view'
+import { afterFirstFrame } from '@/lib/first-frame'
 import { bound, KEYS } from '@/lib/keys'
 import { ACTUAL_SIZE } from '@/lib/zoom'
 import { readState, useRelease } from '@/lib/release'
@@ -90,9 +91,7 @@ export function RepoView({ tab, layout, onLayout, zoom, onActualSize }: RepoView
   const changes = copy.state === 'read' ? counted(copy.status, copy.counts).total : null
   const release = useRelease(path)
   const releasable = release.state?.configured === true
-  useEffect(() => {
-    void readState(path)
-  }, [path])
+  useEffect(() => afterFirstFrame(() => void readState(path)), [path])
   // The commit chosen, which outlives its row: a graph begun again - after
   // a commit, a fetch, another branch shown - puts it somewhere else.
   const chosen = useRef<string | null>(kept.get(path)?.id ?? null)

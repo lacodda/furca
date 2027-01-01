@@ -54,8 +54,9 @@ export function GraphView({ path, graph, labels, head, selected, onSelect, query
   const ids = useId()
   const ready = graph.state !== null
 
-  // The view is there once the graph is: measured then, and watched after.
-  useEffect(() => {
+  // The view is there once the graph is: measured then, before the frame that
+  // shows it, or the first would be a graph without rows; and watched after.
+  useLayoutEffect(() => {
     const element = viewport.current
     if (!element) return
     const measure = () => {

@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { api, failure } from './api'
 import { forgetConsole } from './console'
+import { afterFirstFrame } from './first-frame'
 import { forgetGraph, graphComplete, openGraph } from './graph'
 import { forgetWorkingCopy } from './working'
 import type { Maintenance } from './generated/Maintenance'
@@ -93,9 +94,7 @@ export const standings = new Reads<Standing>(api.standing)
 export const halfways = new Reads<Halfway | null>(api.halfway)
 
 function useRead<T>(reads: Reads<T>, path: string): Read<T> {
-  useEffect(() => {
-    void reads.load(path)
-  }, [reads, path])
+  useEffect(() => afterFirstFrame(() => void reads.load(path)), [reads, path])
   return useSyncExternalStore(reads.subscribe, () => reads.get(path))
 }
 

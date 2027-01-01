@@ -9,6 +9,7 @@ import {
   ConfirmDialogPopup,
   ConfirmDialogTitle,
 } from '@/components/ui/confirm-dialog'
+import { useOpened } from '@/lib/asked'
 
 /**
  * The question before something is thrown away for good: lines, files, a
@@ -33,6 +34,7 @@ export function ConfirmDiscard({
   onConfirm: () => void
 }) {
   const { t } = useTranslation()
+  if (!useOpened(open)) return null
   return (
     <ConfirmDialog open={open} onOpenChange={onOpenChange}>
       <ConfirmDialogPopup size="md">

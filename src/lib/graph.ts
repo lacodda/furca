@@ -235,7 +235,8 @@ export async function searchGraph(path: string, query: string, first?: (rows: nu
   at.searchTicket += 1
   const ticket = at.searchTicket
   if (!state || query.trim() === '') {
-    update(path, { search: null })
+    // Said again, it would draw the whole view again for nothing.
+    if (at.view.search !== null) update(path, { search: null })
     return
   }
   const found = new Set<number>()

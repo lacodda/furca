@@ -35,6 +35,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { api, failure } from '@/lib/api'
+import { useAsked } from '@/lib/asked'
 import type { Branch } from '@/lib/generated/Branch'
 import type { Commit } from '@/lib/generated/Commit'
 import type { Sidebar } from '@/lib/generated/Sidebar'
@@ -115,48 +116,69 @@ export function RefDialogs({
     if (!open) onDone()
   }
   const kind = asking?.kind
+  const asked = useAsked(kind)
   const remotes = sidebar.remotes.map((remote) => remote.name)
   return (
     <>
-      <FormDialog open={kind === 'branch'} onOpenChange={shut}>
-        {asking?.kind === 'branch' && <BranchForm path={path} asking={asking} onDone={onDone} />}
-      </FormDialog>
-      <FormDialog open={kind === 'rename'} onOpenChange={shut}>
-        {asking?.kind === 'rename' && <RenameForm path={path} branch={asking.branch} onDone={onDone} />}
-      </FormDialog>
-      <FormDialog open={kind === 'follow'} onOpenChange={shut}>
-        {asking?.kind === 'follow' && <FollowForm path={path} sidebar={sidebar} branch={asking.branch} onDone={onDone} />}
-      </FormDialog>
-      <DeleteBranch path={path} sidebar={sidebar} doomed={doomedBy(asking)} onOpenChange={shut} />
-      <FormDialog open={kind === 'tag'} onOpenChange={shut}>
-        {asking?.kind === 'tag' && <TagForm path={path} asking={asking} remotes={remotes} onDone={onDone} />}
-      </FormDialog>
+      {asked('branch') && (
+        <FormDialog open={kind === 'branch'} onOpenChange={shut}>
+          {asking?.kind === 'branch' && <BranchForm path={path} asking={asking} onDone={onDone} />}
+        </FormDialog>
+      )}
+      {asked('rename') && (
+        <FormDialog open={kind === 'rename'} onOpenChange={shut}>
+          {asking?.kind === 'rename' && <RenameForm path={path} branch={asking.branch} onDone={onDone} />}
+        </FormDialog>
+      )}
+      {asked('follow') && (
+        <FormDialog open={kind === 'follow'} onOpenChange={shut}>
+          {asking?.kind === 'follow' && <FollowForm path={path} sidebar={sidebar} branch={asking.branch} onDone={onDone} />}
+        </FormDialog>
+      )}
+      {(asked('delete-branch') || asked('delete-remote-branch')) && (
+        <DeleteBranch path={path} sidebar={sidebar} doomed={doomedBy(asking)} onOpenChange={shut} />
+      )}
+      {asked('tag') && (
+        <FormDialog open={kind === 'tag'} onOpenChange={shut}>
+          {asking?.kind === 'tag' && <TagForm path={path} asking={asking} remotes={remotes} onDone={onDone} />}
+        </FormDialog>
+      )}
       {/* Drawn afresh for each tag, so no box ticked for the last one stays
           ticked. */}
-      <DeleteTag
-        key={asking?.kind === 'delete-tag' ? asking.tag : ''}
-        path={path}
-        tag={asking?.kind === 'delete-tag' ? asking.tag : null}
-        remotes={remotes}
-        onOpenChange={shut}
-      />
-      <RemoteDialog path={path} open={kind === 'add-remote'} onOpenChange={shut} />
-      <RemoteDialog
-        path={path}
-        remote={asking?.kind === 'edit-remote' ? sidebar.remotes.find((remote) => remote.name === asking.remote) : undefined}
-        open={kind === 'edit-remote'}
-        onOpenChange={shut}
-      />
-      <RemoveRemote
-        path={path}
-        name={asking?.kind === 'remove-remote' ? asking.remote : ''}
-        open={kind === 'remove-remote'}
-        onOpenChange={shut}
-      />
-      <FormDialog open={kind === 'merge'} onOpenChange={shut}>
-        {asking?.kind === 'merge' && <MergeForm path={path} asking={asking} onDone={onDone} />}
-      </FormDialog>
-      <PickOrRevert path={path} asking={asking?.kind === 'pick' || asking?.kind === 'revert' ? asking : null} onOpenChange={shut} />
+      {asked('delete-tag') && (
+        <DeleteTag
+          key={asking?.kind === 'delete-tag' ? asking.tag : ''}
+          path={path}
+          tag={asking?.kind === 'delete-tag' ? asking.tag : null}
+          remotes={remotes}
+          onOpenChange={shut}
+        />
+      )}
+      {asked('add-remote') && <RemoteDialog path={path} open={kind === 'add-remote'} onOpenChange={shut} />}
+      {asked('edit-remote') && (
+        <RemoteDialog
+          path={path}
+          remote={asking?.kind === 'edit-remote' ? sidebar.remotes.find((remote) => remote.name === asking.remote) : undefined}
+          open={kind === 'edit-remote'}
+          onOpenChange={shut}
+        />
+      )}
+      {asked('remove-remote') && (
+        <RemoveRemote
+          path={path}
+          name={asking?.kind === 'remove-remote' ? asking.remote : ''}
+          open={kind === 'remove-remote'}
+          onOpenChange={shut}
+        />
+      )}
+      {asked('merge') && (
+        <FormDialog open={kind === 'merge'} onOpenChange={shut}>
+          {asking?.kind === 'merge' && <MergeForm path={path} asking={asking} onDone={onDone} />}
+        </FormDialog>
+      )}
+      {(asked('pick') || asked('revert')) && (
+        <PickOrRevert path={path} asking={asking?.kind === 'pick' || asking?.kind === 'revert' ? asking : null} onOpenChange={shut} />
+      )}
       <RebaseDialogs
         path={path}
         asking={

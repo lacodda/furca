@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { api } from './api'
+import { afterFirstFrame } from './first-frame'
 import type { ConsoleLine } from './generated/ConsoleLine'
 import type { GitRun } from './generated/GitRun'
 
@@ -57,17 +58,21 @@ export function forgetConsole(path: string): void {
 /** The runs of git of the repository at `path`, oldest first. What happened
  * before anything listened is asked for once. */
 export function useConsole(path: string): readonly GitRun[] {
-  useEffect(() => {
-    if (asked.has(path)) return
-    asked.add(path)
-    void api.consoleLog(path).then((earlier) => {
-      if (earlier.length > 0) {
-        // Whatever was heard meanwhile is in the app's list as well.
-        runs.set(path, earlier)
-        tell()
-      }
-    })
-  }, [path])
+  useEffect(
+    () =>
+      afterFirstFrame(() => {
+        if (asked.has(path)) return
+        asked.add(path)
+        void api.consoleLog(path).then((earlier) => {
+          if (earlier.length > 0) {
+            // Whatever was heard meanwhile is in the app's list as well.
+            runs.set(path, earlier)
+            tell()
+          }
+        })
+      }),
+    [path],
+  )
   return useSyncExternalStore(subscribe, () => runs.get(path) ?? NONE)
 }
 

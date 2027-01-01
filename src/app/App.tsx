@@ -13,6 +13,7 @@ import { ProductMark } from '@/components/ui/product-mark'
 import { ShortcutsDialog } from '@/components/ui/shortcuts-dialog'
 import { ResizeEdges, TitleBar } from '@/components/ui/window-frame'
 import { api, failure } from '@/lib/api'
+import { afterFirstFrame, firstFrameOut } from '@/lib/first-frame'
 import type { Layout } from '@/lib/generated/Layout'
 import type { Line } from '@/lib/generated/Line'
 import type { Opened } from '@/lib/generated/Opened'
@@ -224,6 +225,7 @@ function Shell({ initial }: { initial: WindowState }) {
     const frame = requestAnimationFrame(() => {
       task = setTimeout(() => {
         void api.measured('first-frame')
+        firstFrameOut()
         preloadDiff()
         api.line().then(setLine, () => setLine(null))
         for (const tab of initial.tabs) void api.maintain(tab.path)
@@ -236,8 +238,8 @@ function Shell({ initial }: { initial: WindowState }) {
     }
   }, [initial.tabs])
 
-  useEffect(() => listenForMaintenance(), [])
-  useEffect(() => (inTauri() ? keepLooking() : undefined), [])
+  useEffect(() => afterFirstFrame(listenForMaintenance), [])
+  useEffect(() => (inTauri() ? afterFirstFrame(keepLooking) : undefined), [])
 
   // The tab in front is the one whose working copy is kept up to date. Asked
   // once the frame is out, and only once something is listening: an answer
@@ -245,38 +247,34 @@ function Shell({ initial }: { initial: WindowState }) {
   const frontPath = front?.path ?? null
   useEffect(() => {
     if (!inTauri()) return
-    let cancelled = false
-    let task: ReturnType<typeof setTimeout> | undefined
-    const listening = Promise.all([listenForWorkingCopy(), listenForRefs(), listenForConsole()])
-    const frame = requestAnimationFrame(() => {
-      task = setTimeout(() => {
-        void listening.then(() => {
-          if (!cancelled) void api.watchWorkingCopy(frontPath)
-        })
-      }, 0)
+    return afterFirstFrame(() => {
+      let cancelled = false
+      void Promise.all([listenForWorkingCopy(), listenForRefs(), listenForConsole()]).then(() => {
+        if (!cancelled) void api.watchWorkingCopy(frontPath)
+      })
+      return () => {
+        cancelled = true
+      }
     })
-    return () => {
-      cancelled = true
-      cancelAnimationFrame(frame)
-      clearTimeout(task)
-    }
   }, [frontPath])
 
   // furca started again with a path hands it to this window, which draws
   // the tabs the store now holds.
   useEffect(() => {
     if (!inTauri()) return
-    const stop = listen<Opened>('opened', ({ payload }) => {
-      void applyOpened(Promise.resolve(payload))
+    return afterFirstFrame(() => {
+      const stop = listen<Opened>('opened', ({ payload }) => {
+        void applyOpened(Promise.resolve(payload))
+      })
+      // A start that handed its paths over between the window reading its
+      // state and this listener being there sent its event to no one. The
+      // store has the tabs all the same: read it once more, now that nothing
+      // after this moment can be missed.
+      void stop.then(() => apply(api.windowState()))
+      return () => {
+        void stop.then((unlisten) => unlisten())
+      }
     })
-    // A start that handed its paths over between the window reading its
-    // state and this listener being there sent its event to no one. The
-    // store has the tabs all the same: read it once more, now that nothing
-    // after this moment can be missed.
-    void stop.then(() => apply(api.windowState()))
-    return () => {
-      void stop.then((unlisten) => unlisten())
-    }
   }, [applyOpened, apply])
 
   // Coming back to the window reads the tab in front again. The watcher hears
@@ -285,32 +283,36 @@ function Shell({ initial }: { initial: WindowState }) {
   useEffect(() => {
     if (!inTauri() || !front) return
     const path = front.path
-    const stop = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-      if (focused) {
-        refresh(path)
-        void api.watchWorkingCopy(path)
+    return afterFirstFrame(() => {
+      const stop = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+        if (focused) {
+          refresh(path)
+          void api.watchWorkingCopy(path)
+        }
+      })
+      return () => {
+        void stop.then((unlisten) => unlisten())
       }
     })
-    return () => {
-      void stop.then((unlisten) => unlisten())
-    }
   }, [front])
 
   // A folder dropped on the window opens; a file inside a repository opens
   // the repository around it.
   useEffect(() => {
     if (!inTauri()) return
-    const stop = getCurrentWebview().onDragDropEvent(({ payload }) => {
-      if (payload.type === 'enter' || payload.type === 'over') setDropping(true)
-      else if (payload.type === 'leave') setDropping(false)
-      else {
-        setDropping(false)
-        void openPaths(payload.paths)
+    return afterFirstFrame(() => {
+      const stop = getCurrentWebview().onDragDropEvent(({ payload }) => {
+        if (payload.type === 'enter' || payload.type === 'over') setDropping(true)
+        else if (payload.type === 'leave') setDropping(false)
+        else {
+          setDropping(false)
+          void openPaths(payload.paths)
+        }
+      })
+      return () => {
+        void stop.then((unlisten) => unlisten())
       }
     })
-    return () => {
-      void stop.then((unlisten) => unlisten())
-    }
   }, [openPaths])
 
   // The keys of a tabbed window, as a browser has them. dowel reads a letter

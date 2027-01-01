@@ -17,6 +17,7 @@ import {
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { api, failure } from '@/lib/api'
+import { useOpened } from '@/lib/asked'
 import type { Stash } from '@/lib/generated/Stash'
 import type { StashAction } from '@/lib/generated/StashAction'
 import { bound } from '@/lib/keys'
@@ -40,6 +41,7 @@ export function StashButton({ path, labelClass }: { path: string; labelClass?: s
   const { t } = useTranslation()
   const copy = useWorkingCopy(path)
   const [open, setOpen] = useState(false)
+  const opened = useOpened(open)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
@@ -80,13 +82,7 @@ export function StashButton({ path, labelClass }: { path: string; labelClass?: s
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (next) setSaid(null)
-      }}
-    >
+    <>
       <Button
         variant="ghost"
         size="sm"
@@ -98,38 +94,48 @@ export function StashButton({ path, labelClass }: { path: string; labelClass?: s
         <Archive aria-hidden />
         <span className={labelClass}>{t('stash.stash')}</span>
       </Button>
-      <DialogPopup size="sm">
-        <form onSubmit={submit}>
-          <DialogHeader>
-            <DialogTitle>{t('stash.title')}</DialogTitle>
-            <DialogDescription>
-              {total === null
-                ? t('stash.bodyUnknown')
-                : t('stash.body', {
-                    changed: t('stash.changed', { count: total.changed }),
-                    untracked: t('stash.untracked', { count: total.untracked }),
-                  })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="flex flex-col gap-3">
-            <Field label={t('stash.message')} help={t('stash.messageHelp')}>
-              <Input autoFocus value={message} onChange={(event) => setMessage(event.target.value)} />
-            </Field>
-            {said !== null && (
-              <Alert role="alert" tone="bad" title={t('stash.failed')}>
-                <span className="whitespace-pre-wrap">{said}</span>
-              </Alert>
-            )}
-          </DialogBody>
-          <DialogActions>
-            <DialogClose render={<Button variant="ghost" />}>{t('stash.cancel')}</DialogClose>
-            <Button type="submit" variant="primary" disabled={busy}>
-              {t('stash.stash')}
-            </Button>
-          </DialogActions>
-        </form>
-      </DialogPopup>
-    </Dialog>
+      {opened && (
+        <Dialog
+          open={open}
+          onOpenChange={(next) => {
+            setOpen(next)
+            if (next) setSaid(null)
+          }}
+        >
+          <DialogPopup size="sm">
+            <form onSubmit={submit}>
+              <DialogHeader>
+                <DialogTitle>{t('stash.title')}</DialogTitle>
+                <DialogDescription>
+                  {total === null
+                    ? t('stash.bodyUnknown')
+                    : t('stash.body', {
+                        changed: t('stash.changed', { count: total.changed }),
+                        untracked: t('stash.untracked', { count: total.untracked }),
+                      })}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogBody className="flex flex-col gap-3">
+                <Field label={t('stash.message')} help={t('stash.messageHelp')}>
+                  <Input autoFocus value={message} onChange={(event) => setMessage(event.target.value)} />
+                </Field>
+                {said !== null && (
+                  <Alert role="alert" tone="bad" title={t('stash.failed')}>
+                    <span className="whitespace-pre-wrap">{said}</span>
+                  </Alert>
+                )}
+              </DialogBody>
+              <DialogActions>
+                <DialogClose render={<Button variant="ghost" />}>{t('stash.cancel')}</DialogClose>
+                <Button type="submit" variant="primary" disabled={busy}>
+                  {t('stash.stash')}
+                </Button>
+              </DialogActions>
+            </form>
+          </DialogPopup>
+        </Dialog>
+      )}
+    </>
   )
 }
 
