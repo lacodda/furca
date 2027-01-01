@@ -139,9 +139,14 @@ git('add', '.')
 git('commit', '--quiet', '-m', 'feat: begin')
 writeFileSync(join(ledger, 'ledger.txt'), 'one\ntwo\n')
 git('add', '.')
-// A hook that takes as long as it is told to, as a slow check does.
+// A hook that says it has begun and takes as long as it is told to, as a slow
+// check does.
+const begun = join(work, 'begun').replaceAll('\\', '/')
 const letGo = join(work, 'let-go').replaceAll('\\', '/')
-writeFileSync(join(ledger, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\nwhile [ ! -e "${letGo}" ]; do sleep 1; done\n`)
+writeFileSync(
+  join(ledger, '.git', 'hooks', 'pre-commit'),
+  `#!/bin/sh\n: > "${begun}"\nwhile [ ! -e "${letGo}" ]; do sleep 1; done\n`,
+)
 
 // ------------------------------------------------------------- the evening --
 
@@ -209,7 +214,7 @@ try {
   await page.getByText('Local changes').first().click()
   await description().fill('count to two')
   await button('Commit 1 file').click()
-  await until('git is at the commit', () => git('log', '--format=%s', '-1') === 'feat: begin' && existsSync(join(ledger, '.git', 'index.lock')))
+  await until('git is at the commit', () => existsSync(begun))
 
   step('It hears of a newer one by itself')
   await mark(NEWER).waitFor({ timeout: 60_000 })
