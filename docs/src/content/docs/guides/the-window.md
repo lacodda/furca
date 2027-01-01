@@ -366,6 +366,9 @@ commits and pushes the branch as **Push** does. The author, signing and hooks ar
 | **The message** | It is read with the parser the [release engine](/furca/reference/release/) reads commits by: not Conventional, an unknown type, a long subject, a final full stop, another language. All of it is advice. **No type** writes a subject as you typed it, for a repository that does not use the convention. |
 | **What is staged** | Line endings that changed, which read as every line changed; files of 5 MB or more that are not in git LFS; an assistant's files. See [`furca doctor`](/furca/reference/doctor/). |
 
+What you typed and did not commit is there when the window opens again, for each
+repository apart. An amend is not kept: by then the last commit may be another.
+
 The button stops only at what git would refuse: nothing staged, no description, a
 merge left unresolved. It also stops while a release is running in this repository,
 from a terminal or a window, since whatever is staged goes into the release's

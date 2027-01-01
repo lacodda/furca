@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { api, failure } from './api'
 import { afterCommit, compose, EMPTY, fromParts, type Draft } from './composer'
 import { pushTo } from './remote'
+import { keep, kept } from './unsent'
 
 /*
  * What each repository's commit form holds, and the commit being made from it.
@@ -43,7 +44,8 @@ const CLEAR: Form = {
   made: null,
 }
 
-const forms = new Map<string, Form>()
+// Begun with what was typed before the window closed.
+const forms = new Map<string, Form>([...kept()].map(([path, draft]) => [path, { ...CLEAR, draft }]))
 const listeners = new Set<() => void>()
 
 function subscribe(listener: () => void) {
@@ -58,6 +60,21 @@ export function formOf(path: string): Form {
   return forms.get(path) ?? CLEAR
 }
 
+/** What would be lost of a form: an amend stands over what was being written
+ * for the next commit, and it is the next commit's that is kept. */
+const unsent = ({ draft, amend, before }: Form): Draft => (amend && before !== null ? before : draft)
+
+/** The repositories whose last commit is being rewritten: words that are kept
+ * nowhere but in the form. */
+export function amending(): string[] {
+  return [...forms].filter(([, form]) => form.amend && !form.busy).map(([path]) => path)
+}
+
+/** The repositories a commit is being made in now. */
+export function committing(): string[] {
+  return [...forms].filter(([, form]) => form.busy).map(([path]) => path)
+}
+
 export function useForm(path: string): Form {
   return useSyncExternalStore(subscribe, () => formOf(path))
 }
@@ -65,7 +82,9 @@ export function useForm(path: string): Form {
 /** Changes a part of the form, from what it holds when it is changed. */
 export function changeForm(path: string, change: Partial<Form> | ((now: Form) => Partial<Form>)): void {
   const now = formOf(path)
-  forms.set(path, { ...now, ...(typeof change === 'function' ? change(now) : change) })
+  const next = { ...now, ...(typeof change === 'function' ? change(now) : change) }
+  forms.set(path, next)
+  if (unsent(next) !== unsent(now)) keep(path, unsent(next))
   for (const listener of listeners) listener()
 }
 
