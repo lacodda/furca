@@ -39,6 +39,7 @@ macro_rules! for_each_root {
     ($each:ident) => {
         $each! {
             furca_desktop_lib::state::WindowState,
+            furca_desktop_lib::state::ZoomStep,
             furca_desktop_lib::commands::Opened,
             furca_desktop_lib::commands::Sidebar,
             furca_desktop_lib::commands::Line,

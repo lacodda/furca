@@ -2,6 +2,7 @@
 import type { Layout } from "./Layout";
 import type { Session } from "./Session";
 import type { Tab } from "./Tab";
+import type { Zoom } from "./Zoom";
 
 /**
  * Everything the window remembers.
@@ -27,4 +28,8 @@ sessions: Array<Session>,
  * How a repository's view is divided, as the person left it. A state
  * saved before there was one opens with the first layout.
  */
-layout: Layout, };
+layout: Layout, 
+/**
+ * How large the window is drawn.
+ */
+zoom: Zoom, };

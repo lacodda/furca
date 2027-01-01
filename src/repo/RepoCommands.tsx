@@ -34,6 +34,8 @@ export interface RepoCommandsProps {
   onJump: (commit: string) => void
   /** Shows the working copy. */
   onChanges: () => void
+  /** Shows the chosen commit's details, when they were hidden. */
+  onDetails: () => void
 }
 
 /**
@@ -46,7 +48,7 @@ export interface RepoCommandsProps {
  * the palette on the question; the answer opens the same dialog the left
  * column's menu does.
  */
-export function RepoCommands({ path, sidebar, chosen, onJump, onChanges }: RepoCommandsProps) {
+export function RepoCommands({ path, sidebar, chosen, onJump, onChanges, onDetails }: RepoCommandsProps) {
   const { t } = useTranslation()
   const [asking, setAsking] = useState<Asking | null>(null)
   const busy = useReach(path).run !== null
@@ -313,6 +315,7 @@ export function RepoCommands({ path, sidebar, chosen, onJump, onChanges }: RepoC
             hint: short(chosen),
             icon: <FileDiff />,
             run: () => {
+              onDetails()
               showCommitFile(path, chosen, file.path)
               onJump(chosen)
             },

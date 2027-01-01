@@ -36,6 +36,63 @@ pub struct WindowState {
     /// saved before there was one opens with the first layout.
     #[serde(default)]
     pub layout: Layout,
+    /// How large the window is drawn.
+    #[serde(default)]
+    pub zoom: Zoom,
+}
+
+/// How large the window is drawn, in percent of the size the system draws it
+/// at. One size for the whole window, kept between runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct Zoom(u16);
+
+/// The sizes a step goes through: the ones a browser's keys do.
+const ZOOMS: [u16; 11] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+
+/// A step between them, or back to the system's own size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum ZoomStep {
+    In,
+    Out,
+    Actual,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl Zoom {
+    /// The size after `step`; the last one in either direction stays.
+    #[must_use]
+    pub fn stepped(self, step: ZoomStep) -> Self {
+        let [least, .., most] = ZOOMS;
+        match step {
+            ZoomStep::In => Self(
+                ZOOMS
+                    .into_iter()
+                    .find(|&size| size > self.0)
+                    .unwrap_or(most),
+            ),
+            ZoomStep::Out => Self(
+                ZOOMS
+                    .into_iter()
+                    .rfind(|&size| size < self.0)
+                    .unwrap_or(least),
+            ),
+            ZoomStep::Actual => Self::default(),
+        }
+    }
+
+    /// What the webview is told. A size written into the file by hand is held
+    /// to the ones a step can reach: a window drawn at a hundredth of its size
+    /// has nothing in it to press.
+    pub fn factor(self) -> f64 {
+        let [least, .., most] = ZOOMS;
+        f64::from(self.0.clamp(least, most)) / 100.0
+    }
 }
 
 /// How a repository's view is divided: one layout for every tab, as Fork
@@ -56,6 +113,13 @@ pub struct Layout {
     /// Whether the console is open.
     #[serde(default)]
     pub console_open: bool,
+    /// Whether the chosen commit's details are shown under the graph.
+    #[serde(default = "shown")]
+    pub details_open: bool,
+}
+
+fn shown() -> bool {
+    true
 }
 
 fn console_shares() -> Vec<f64> {
@@ -80,6 +144,7 @@ impl Default for Layout {
             diff: DiffLayout::Split,
             console: console_shares(),
             console_open: false,
+            details_open: shown(),
         }
     }
 }
@@ -115,6 +180,7 @@ impl Layout {
                 first.console
             },
             console_open: self.console_open,
+            details_open: self.details_open,
         }
     }
 }
@@ -540,6 +606,54 @@ mod tests {
         let state = load(dir.path());
         assert_eq!(names(&state), ["a"], "the tabs are kept");
         assert_eq!(state.layout, Layout::default());
+        assert_eq!(state.zoom, Zoom::default());
+    }
+
+    #[test]
+    fn a_layout_saved_before_the_details_could_be_closed_shows_them() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let saved = r#"{"tabs":[],"active":null,"recent":[],"sessions":[],
+            "layout":{"details":[60,40],"files":[30,70],"diff":"inline","console_open":true}}"#;
+        std::fs::write(dir.path().join(FILE), saved).expect("written");
+        let layout = load(dir.path()).layout;
+        assert!(layout.details_open);
+        assert_eq!(layout.diff, DiffLayout::Inline, "the rest of it is kept");
+    }
+
+    #[test]
+    fn the_window_is_drawn_a_step_larger_or_smaller_and_kept_so() {
+        let walk = |from: Zoom, step: ZoomStep| {
+            std::iter::successors(Some(from), |zoom| {
+                let next = zoom.stepped(step);
+                (next != *zoom).then_some(next)
+            })
+            .map(|zoom| zoom.0)
+            .collect::<Vec<_>>()
+        };
+        let first = Zoom::default();
+        assert_eq!(walk(first, ZoomStep::In), [100, 110, 125, 150, 175, 200]);
+        assert_eq!(walk(first, ZoomStep::Out), [100, 90, 80, 75, 67, 50]);
+        assert_eq!(Zoom(175).stepped(ZoomStep::Actual), first);
+        assert!((first.factor() - 1.0).abs() < f64::EPSILON);
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let state = WindowState {
+            zoom: Zoom(125),
+            ..WindowState::default()
+        };
+        save(dir.path(), &state).expect("saved");
+        assert_eq!(load(dir.path()).zoom, Zoom(125));
+    }
+
+    #[test]
+    fn a_size_written_by_hand_still_draws_a_window() {
+        for (written, drawn) in [(0, 0.5), (1, 0.5), (105, 1.05), (900, 2.0)] {
+            let factor = Zoom(written).factor();
+            assert!((factor - drawn).abs() < f64::EPSILON, "{written}: {factor}");
+        }
+        assert_eq!(Zoom(105).stepped(ZoomStep::In), Zoom(110));
+        assert_eq!(Zoom(900).stepped(ZoomStep::Out), Zoom(200));
+        assert_eq!(Zoom(0).stepped(ZoomStep::Out), Zoom(50));
     }
 
     #[test]
@@ -550,6 +664,7 @@ mod tests {
             diff: DiffLayout::Inline,
             console: vec![60.0, 40.0],
             console_open: true,
+            details_open: false,
         };
         assert_eq!(kept.clone().held(), kept);
 
@@ -567,6 +682,7 @@ mod tests {
                 diff: DiffLayout::Inline,
                 console: broken.clone(),
                 console_open: true,
+                details_open: false,
             }
             .held();
             assert_eq!(held.details, first.details, "{broken:?}");
@@ -574,6 +690,7 @@ mod tests {
             assert_eq!(held.console, first.console, "{broken:?}");
             assert_eq!(held.diff, DiffLayout::Inline, "the rest of it stands");
             assert!(held.console_open, "the rest of it stands");
+            assert!(!held.details_open, "the rest of it stands");
         }
     }
 }

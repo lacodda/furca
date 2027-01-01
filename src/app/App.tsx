@@ -17,6 +17,7 @@ import type { Layout } from '@/lib/generated/Layout'
 import type { Line } from '@/lib/generated/Line'
 import type { Opened } from '@/lib/generated/Opened'
 import type { WindowState } from '@/lib/generated/WindowState'
+import type { ZoomStep } from '@/lib/generated/ZoomStep'
 import { openGraph } from '@/lib/graph'
 import { bound, KEYS, TAB_COMMANDS } from '@/lib/keys'
 import { openPalette } from '@/lib/palette'
@@ -24,6 +25,7 @@ import { answerForTabs } from '@/lib/tabs'
 import { forget, listenForMaintenance, listenForRefs, readAll, refresh, sidebars } from '@/lib/repos'
 import { listenForConsole } from '@/lib/console'
 import { listenForWorkingCopy } from '@/lib/working'
+import { ACTUAL_SIZE } from '@/lib/zoom'
 import { Home } from '@/home/Home'
 import { preloadDiff } from '@/repo/DiffPane'
 import { RepoView } from '@/repo/RepoView'
@@ -322,8 +324,18 @@ function Shell({ initial }: { initial: WindowState }) {
     whileTyping: true,
     offered: false,
   }))
+  /** Opens something beside the window, and says so when it does not open. */
+  const beside = (open: (path: string) => Promise<void>) => {
+    if (front !== undefined) open(front.path).then(() => setNotice(null), (cause: unknown) => setNotice(failure(cause)))
+  }
+  const zoom = (step: ZoomStep) => void apply(api.setZoom(step))
   useCommands([
     { ...bound(t, 'palette'), run: () => openPalette(), whileTyping: true, offered: false },
+    { ...bound(t, 'terminal'), run: () => beside(api.openTerminal), enabled: front !== undefined, whileTyping: true },
+    { ...bound(t, 'folder'), run: () => beside(api.openFolder), enabled: front !== undefined, whileTyping: true },
+    { ...bound(t, 'zoom-in'), run: () => zoom('in'), whileTyping: true },
+    { ...bound(t, 'zoom-out'), run: () => zoom('out'), whileTyping: true },
+    { ...bound(t, 'zoom-actual'), run: () => zoom('actual'), enabled: state.zoom !== ACTUAL_SIZE },
     { ...bound(t, 'open'), run: () => void browse(), whileTyping: true },
     { ...bound(t, 'reopen'), run: reopen, enabled: reopenable !== undefined, whileTyping: true },
     {
@@ -394,7 +406,14 @@ function Shell({ initial }: { initial: WindowState }) {
 
       <main className="relative min-h-0 flex-1">
         {front ? (
-          <RepoView key={front.path} tab={front} layout={state.layout} onLayout={setLayout} />
+          <RepoView
+            key={front.path}
+            tab={front}
+            layout={state.layout}
+            onLayout={setLayout}
+            zoom={state.zoom}
+            onActualSize={() => zoom('actual')}
+          />
         ) : (
           <Home state={state} line={line} actions={actions} />
         )}

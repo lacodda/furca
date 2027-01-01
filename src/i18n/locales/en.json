@@ -268,7 +268,11 @@
     "unwatched": "Not watching the working tree: it is read when the window gets the focus",
     "writingGraph": "git is writing the commit-graph, so the history opens fast…",
     "wroteGraph": "git wrote the commit-graph in {{seconds}} s",
-    "graphFailed": "git could not write the commit-graph: {{reason}}"
+    "graphFailed": "git could not write the commit-graph: {{reason}}",
+    "details": "Details",
+    "detailsToggle": "Show the chosen commit's details",
+    "zoom": "{{percent}}%",
+    "zoomActual": "Zoomed to {{percent}}%: back to 100%"
   },
   "shell": {
     "broken": "The window could not read what it had open",
@@ -848,6 +852,11 @@
       "diff": "Lines of a change"
     },
     "palette": "Command palette",
+    "terminal": "Open a terminal in the repository",
+    "folder": "Open the repository in the file manager",
+    "zoom-in": "Zoom in",
+    "zoom-out": "Zoom out",
+    "zoom-actual": "Zoom back to 100%",
     "open": "Open a repository",
     "reopen": "Reopen the tab closed last",
     "close": "Close the tab",
@@ -865,6 +874,7 @@
     "changes": "Show the changes",
     "history": "Show the history",
     "release": "Show the release",
+    "details": "Show or hide the commit's details",
     "console": "Show or hide the console",
     "refresh": "Read the repository again",
     "search": "Search the history",
@@ -894,6 +904,7 @@
     "stash": "Stash the changes",
     "stage-all": "Stage everything",
     "unstage-all": "Unstage everything",
+    "subject": "Write the commit's subject",
     "commit": "Commit",
     "commit-push": "Commit and push",
     "line-down": "Next changed line",
@@ -904,7 +915,7 @@
     "hunk-up": "Previous hunk",
     "pick": "Pick the lines, or let them go",
     "move-lines": "Stage or unstage the lines",
-    "subject": "Write the commit's subject",
+    "absorb-lines": "Absorb the lines into a commit",
     "discard-lines": "Discard the lines",
     "let-go": "Let the picked lines go"
   },
@@ -915,7 +926,6 @@
     "nothing": "Nothing matches “{{query}}”",
     "actions": "Commands",
     "move": "to move",
-    "absorb-lines": "Absorb the lines into a commit",
     "run": "to run",
     "close": "to close",
     "current": "current",

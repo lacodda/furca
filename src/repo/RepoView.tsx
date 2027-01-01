@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FileClock, FilePen, History, Rocket, SquareTerminal } from 'lucide-react'
+import { FileClock, FilePen, History, PanelBottom, Rocket, SquareTerminal } from 'lucide-react'
 import { cn } from 'dowel-ui'
 import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/list-row'
@@ -15,6 +15,7 @@ import { positionOf, rowAt, searchGraph, showBranch, useGraph } from '@/lib/grap
 import { labelsByCommit, nextMatch, type Label } from '@/lib/graph-labels'
 import { useFileView, current as filePosition } from '@/lib/file-view'
 import { bound, KEYS } from '@/lib/keys'
+import { ACTUAL_SIZE } from '@/lib/zoom'
 import { readState, useRelease } from '@/lib/release'
 import { failed, useConsole } from '@/lib/console'
 import { movedHead, progressWords, summary, useReach } from '@/lib/remote'
@@ -49,6 +50,9 @@ export interface RepoViewProps {
   /** How the view is divided, kept by the window's store. */
   layout: Layout
   onLayout: (layout: Layout) => void
+  /** How large the window is drawn, in percent. */
+  zoom: number
+  onActualSize: () => void
 }
 
 /**
@@ -57,7 +61,7 @@ export interface RepoViewProps {
  * working copy; a status line along the foot for what the window is doing on
  * its behalf.
  */
-export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
+export function RepoView({ tab, layout, onLayout, zoom, onActualSize }: RepoViewProps) {
   const { t } = useTranslation()
   const path = tab.path
   const graph = useGraph(path)
@@ -189,9 +193,22 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
   const toggleConsole = useRef(() => {
     /* set below, once there is a layout to toggle */
   })
+  const toggleDetails = useRef(() => {
+    /* the same */
+  })
   useEffect(() => {
     toggleConsole.current = () => onLayout({ ...layout, console_open: !layout.console_open })
+    toggleDetails.current = () => {
+      onLayout({ ...layout, details_open: !layout.details_open })
+      // Hidden, the details take with them whatever in them had the focus: the
+      // graph has it then, so the arrows still walk the commits.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) middle.current?.querySelector<HTMLElement>('[role=grid]')?.focus({ preventScroll: true })
+      })
+    }
   })
+  const middle = useRef<HTMLElement>(null)
+  const subject = useRef<HTMLInputElement>(null)
 
   // The views and what is around them. Answered wherever the focus is, as a
   // browser answers its own keys: none of them is a key a field types.
@@ -207,8 +224,6 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
             run: () => {
               setView('history')
               requestAnimationFrame(() => {
-  const middle = useRef<HTMLElement>(null)
-  const subject = useRef<HTMLInputElement>(null)
                 const field = document.querySelector<HTMLInputElement>('input[type=search]')
                 field?.focus()
                 field?.select()
@@ -229,7 +244,23 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
       whileTyping: true,
       offered: releasable,
     },
+    {
+      ...bound(t, 'details'),
+      run: () => toggleDetails.current(),
+      enabled: view === 'history',
+      whileTyping: true,
+    },
     { ...bound(t, 'console'), run: () => toggleConsole.current(), whileTyping: true },
+    {
+      ...bound(t, 'subject'),
+      // From another view the working copy is drawn first: its form takes the
+      // focus once it is there.
+      run: () => {
+        setView('changes')
+        requestAnimationFrame(() => subject.current?.focus())
+      },
+      whileTyping: true,
+    },
     {
       ...bound(t, 'refresh'),
       // As coming back to the window does: the refs, the graph if they moved,
@@ -251,18 +282,9 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
     ...searching,
   ])
 
-    {
-      ...bound(t, 'subject'),
-      // From another view the working copy is drawn first: its form takes the
-      // focus once it is there.
-      run: () => {
-        setView('changes')
-        requestAnimationFrame(() => subject.current?.focus())
-      },
-      whileTyping: true,
-    },
   const found = useMemo(() => (search ? new Set(search.rows) : NO_ROWS), [search])
   const consoleOpen = layout.console_open
+  const detailsOpen = layout.details_open
   // Read on every render: the row's page arrives after the row is chosen.
   const commit = selected === null ? null : (rowAt(path, selected)?.commit.id ?? null)
 
@@ -321,7 +343,7 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
             <Sidebar path={path} onJump={jump} />
           </div>
         </aside>
-        <section className="flex min-w-0 flex-1 flex-col">
+        <section ref={middle} className="flex min-w-0 flex-1 flex-col">
           <Toolbar
             path={path}
             sidebar={data}
@@ -340,6 +362,9 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
             chosen={view === 'history' ? commit : null}
             onJump={jump}
             onChanges={() => setView('changes')}
+            onDetails={() => {
+              if (!detailsOpen) toggleDetails.current()
+            }}
           />
           <HalfwayBar path={path} inChanges={view === 'changes'} onResolve={() => setView('changes')} />
           <ReachFailure path={path} />
@@ -381,9 +406,9 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
               />
               </CommitMenu>
             </SplitterPane>
-            <SplitterHandle label={t('details.resizeDetails')} />
-            <SplitterPane min={15} className="border-t border-line">
-              <Details path={path} commit={commit} layout={layout} onLayout={onLayout} onJump={jump} />
+            <SplitterHandle label={t('details.resizeDetails')} className={detailsOpen ? undefined : 'hidden'} />
+            <SplitterPane min={15} className={cn('border-t border-line', !detailsOpen && 'hidden')}>
+              {detailsOpen && <Details path={path} commit={commit} layout={layout} onLayout={onLayout} onJump={jump} />}
             </SplitterPane>
           </Splitter>
         </section>
@@ -396,7 +421,17 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
         {consoleOpen && <ConsolePanel path={path} />}
        </SplitterPane>
       </Splitter>
-      <StatusLine tab={tab} consoleOpen={consoleOpen} onConsole={() => toggleConsole.current()} />
+      <StatusLine
+        tab={tab}
+        zoom={zoom}
+        onActualSize={onActualSize}
+        // The details are the history's: over another view there is nothing
+        // to show or hide.
+        detailsOpen={view === 'history' ? detailsOpen : null}
+        onDetails={() => toggleDetails.current()}
+        consoleOpen={consoleOpen}
+        onConsole={() => toggleConsole.current()}
+      />
     </div>
   )
 }
@@ -404,7 +439,24 @@ export function RepoView({ tab, layout, onLayout }: RepoViewProps) {
 /** The foot of the window: where the repository is, and the background work
  * on it - git writing a commit-graph is a write the person should be able to
  * see happen. */
-function StatusLine({ tab, consoleOpen, onConsole }: { tab: Tab; consoleOpen: boolean; onConsole: () => void }) {
+function StatusLine({
+  tab,
+  zoom,
+  onActualSize,
+  detailsOpen,
+  onDetails,
+  consoleOpen,
+  onConsole,
+}: {
+  tab: Tab
+  zoom: number
+  onActualSize: () => void
+  /** `null` where there are no details to show. */
+  detailsOpen: boolean | null
+  onDetails: () => void
+  consoleOpen: boolean
+  onConsole: () => void
+}) {
   const { t } = useTranslation()
   const runs = useConsole(tab.path)
   const last = runs.at(-1)
@@ -448,6 +500,25 @@ function StatusLine({ tab, consoleOpen, onConsole }: { tab: Tab; consoleOpen: bo
         <span role="status" className={step?.state === 'failed' ? 'shrink-0 text-bad' : 'shrink-0'}>
           {work}
         </span>
+      )}
+      {zoom !== ACTUAL_SIZE && (
+        <Button variant="icon" size="xs" title={t('status.zoomActual', { percent: zoom })} className="h-5 shrink-0" onClick={onActualSize}>
+          {t('status.zoom', { percent: zoom })}
+        </Button>
+      )}
+      {detailsOpen !== null && (
+        <Button
+          variant="icon"
+          size="xs"
+          aria-pressed={detailsOpen}
+          aria-keyshortcuts={ariaKeyShortcuts(KEYS.details.keys)}
+          title={t('status.detailsToggle')}
+          className="h-5 shrink-0"
+          onClick={onDetails}
+        >
+          <PanelBottom aria-hidden />
+          {t('status.details')}
+        </Button>
       )}
       <Button
         variant="icon"

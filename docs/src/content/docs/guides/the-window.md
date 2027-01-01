@@ -59,6 +59,16 @@ so they work on any layout. <kbd>Ctrl</kbd>+<kbd>K</kbd> opens the palette, whic
 runs any command and finds a branch, a commit or a file, and <kbd>?</kbd> lists
 every key: see [the keyboard](/furca/guides/the-keyboard/).
 
+<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> opens a terminal in the repository in
+front, and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd> opens it in the file
+manager. The terminal is the system's: Windows Terminal with its default profile,
+or the command prompt where it is not installed; Terminal on macOS; on Linux the
+one `TERMINAL` names, or else the first of the usual ones that is installed.
+
+<kbd>Ctrl</kbd>+<kbd>=</kbd> and <kbd>Ctrl</kbd>+<kbd>-</kbd> zoom the whole window
+in and out, from 50% to 200%, and it opens at that size the next time. The status
+line says the percentage while it is not 100%, and a click on it goes back.
+
 ## Sessions
 
 A session is a set of tabs saved under a name: **Save tabs as a session…** in
@@ -196,6 +206,11 @@ changed for no visible reason.
 
 The window keeps where you put the borders between the graph, the files and
 the change, and which way changes are drawn, with the tabs.
+
+**Details** at the foot of the window (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>)
+hides all of this, for a graph as tall as the window, and brings it back. In a
+change, <kbd>Ctrl</kbd>+<kbd>↓</kbd> and <kbd>Ctrl</kbd>+<kbd>↑</kbd> go from hunk
+to hunk.
 
 ## A file's history and blame
 
@@ -706,8 +721,7 @@ repository with `core.commitGraph` set to `false` is left alone. See
 [ADR 0010](https://github.com/lacodda/furca/blob/main/docs/adr/0010-the-window-has-git-write-the-commit-graph.md).
 
 What the window remembers - the open tabs, the recent list, the sessions, the
-layout - is
-one file, `state.json`, in the app's data directory: `%APPDATA%\com.lacodda.furca`
+layout, the zoom - is one file, `state.json`, in the app's data directory: `%APPDATA%\com.lacodda.furca`
 on Windows, `~/Library/Application Support/com.lacodda.furca` on macOS and
 `~/.local/share/com.lacodda.furca` on Linux. A file that cannot be read is moved
 aside as `state.broken.json` and the window starts empty.

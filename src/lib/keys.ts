@@ -45,6 +45,11 @@ const row = <const K extends readonly string[] = readonly []>(group: Group, keys
 export const KEYS = {
   palette: row('window', ['Mod+K', 'Mod+P']),
   shortcuts: row('window', ['?']),
+  terminal: row('window', ['Mod+Alt+C']),
+  folder: row('window', ['Mod+Alt+O']),
+  'zoom-in': row('window', ['Mod+=', 'Mod++']),
+  'zoom-out': row('window', ['Mod+-']),
+  'zoom-actual': row('window'),
 
   open: row('tabs', ['Mod+O']),
   reopen: row('tabs', ['Mod+Shift+T']),
@@ -64,6 +69,7 @@ export const KEYS = {
   changes: row('views', ['Mod+L']),
   history: row('views', ['Mod+H']),
   release: row('views', ['Mod+R']),
+  details: row('views', ['Mod+Shift+D']),
   console: row('views', ['Mod+J']),
   refresh: row('views', ['F5']),
 
@@ -99,25 +105,25 @@ export const KEYS = {
   stash: row('changes', ['Mod+Shift+S']),
   'stage-all': row('changes'),
   'unstage-all': row('changes'),
+  subject: row('changes', ['Mod+G']),
   commit: row('changes', ['Mod+Enter'], 'changes'),
   'commit-push': row('changes', ['Mod+Alt+Enter'], 'changes'),
 
   'line-down': row('diff', ['ArrowDown'], 'diff'),
   'line-up': row('diff', ['ArrowUp'], 'diff'),
   'extend-down': row('diff', ['Shift+ArrowDown'], 'diff'),
-  subject: row('changes', ['Mod+G']),
   'extend-up': row('diff', ['Shift+ArrowUp'], 'diff'),
   'hunk-down': row('diff', ['Mod+ArrowDown'], 'diff'),
   'hunk-up': row('diff', ['Mod+ArrowUp'], 'diff'),
   pick: row('diff', ['Space'], 'diff'),
   'move-lines': row('diff', ['Enter'], 'diff'),
+  'absorb-lines': row('diff', ['A'], 'diff'),
   'discard-lines': row('diff', ['Delete'], 'diff'),
   'let-go': row('diff', ['Escape'], 'diff'),
 } as const satisfies Record<string, Row>
 
 export type CommandId = keyof typeof KEYS
 
-  'absorb-lines': row('diff', ['A'], 'diff'),
 /** The tabs reached by a digit, in order: the first eight, then the last. */
 export const TAB_COMMANDS = ['tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5', 'tab-6', 'tab-7', 'tab-8', 'last-tab'] as const
 

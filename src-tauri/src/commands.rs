@@ -8,10 +8,10 @@ use std::thread::JoinHandle;
 
 use furca_core::{HeadSummary, Refs, Remote, Repository, Standing, Stash, Submodule, Worktree};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, Webview};
 
 use crate::maintenance;
-use crate::state::{self, Layout, Tab, WindowState};
+use crate::state::{self, Layout, Tab, WindowState, ZoomStep};
 
 /// The window's store and the directory it is saved in.
 pub struct Store {
@@ -251,6 +251,21 @@ pub async fn delete_session(store: State<'_, Store>, name: String) -> Result<Win
 #[tauri::command]
 pub async fn set_layout(store: State<'_, Store>, layout: Layout) -> Result<WindowState, String> {
     Ok(store.change(|state| state.layout = layout.held())?.0)
+}
+
+/// Draws the window a step larger or smaller, or at the system's size again,
+/// and keeps it so.
+#[tauri::command]
+pub async fn set_zoom(
+    webview: Webview,
+    store: State<'_, Store>,
+    step: ZoomStep,
+) -> Result<WindowState, String> {
+    let (state, ()) = store.change(|state| state.zoom = state.zoom.stepped(step))?;
+    webview
+        .set_zoom(state.zoom.factor())
+        .map_err(|e| format!("the window did not change its size: {e}"))?;
+    Ok(state)
 }
 
 /// The line, read from the record as `furca line` reads it.

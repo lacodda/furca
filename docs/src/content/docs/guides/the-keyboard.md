@@ -72,10 +72,18 @@ anywhere, a field included, when the key is one a field has no use for.
 
 ### Window
 
+**Zoom back to 100%** has no key, as <kbd>Ctrl</kbd>+<kbd>0</kbd> goes to `HEAD`:
+it is run from the palette, or with the percentage the status line shows while
+the window is zoomed.
+
 | Keys | |
 | --- | --- |
 | <kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>Ctrl</kbd>+<kbd>P</kbd> | Command palette |
 | <kbd>?</kbd> | Keyboard shortcuts |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> | Open a terminal in the repository |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd> | Open the repository in the file manager |
+| <kbd>Ctrl</kbd>+<kbd>=</kbd>, <kbd>Ctrl</kbd>+<kbd>+</kbd> | Zoom in |
+| <kbd>Ctrl</kbd>+<kbd>-</kbd> | Zoom out |
 
 ### Tabs
 
@@ -103,6 +111,7 @@ anywhere, a field included, when the key is one a field has no use for.
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | Show the changes |
 | <kbd>Ctrl</kbd>+<kbd>H</kbd> | Show the history |
 | <kbd>Ctrl</kbd>+<kbd>R</kbd> | Show the release |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | Show or hide the commit's details |
 | <kbd>Ctrl</kbd>+<kbd>J</kbd> | Show or hide the console |
 | <kbd>F5</kbd> | Read the repository again |
 
@@ -165,6 +174,7 @@ key: they are run from the palette, or from the left column's menu.
 | Keys | |
 | --- | --- |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Stash the changes |
+| <kbd>Ctrl</kbd>+<kbd>G</kbd> | Write the commit's subject |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Commit |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> | Commit and push |
 
@@ -174,13 +184,13 @@ key: they are run from the palette, or from the left column's menu.
 | --- | --- |
 | <kbd>↓</kbd> | Next changed line |
 | <kbd>↑</kbd> | Previous changed line |
-| <kbd>Ctrl</kbd>+<kbd>G</kbd> | Write the commit's subject |
 | <kbd>Shift</kbd>+<kbd>↓</kbd> | Take in the next line |
 | <kbd>Shift</kbd>+<kbd>↑</kbd> | Take in the line before |
 | <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Next hunk |
 | <kbd>Ctrl</kbd>+<kbd>↑</kbd> | Previous hunk |
 | <kbd>Space</kbd> | Pick the lines, or let them go |
 | <kbd>Enter</kbd> | Stage or unstage the lines |
+| <kbd>A</kbd> | Absorb the lines into a commit |
 | <kbd>Delete</kbd> | Discard the lines |
 | <kbd>Esc</kbd> | Let the picked lines go |
 
@@ -189,4 +199,3 @@ The search field, the commit form and the dialogs keep the keys they have:
 a search, and <kbd>Esc</kbd> ends it, as [the window's guide](/furca/guides/the-window/#searching)
 says. See
 [ADR 0025](https://github.com/lacodda/furca/blob/main/docs/adr/0025-one-table-of-keys-and-a-palette-over-it.md).
-| <kbd>A</kbd> | Absorb the lines into a commit |

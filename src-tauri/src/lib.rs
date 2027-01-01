@@ -13,6 +13,7 @@ pub mod maintenance;
 pub mod measure;
 pub mod merge;
 mod nooma;
+pub mod outside;
 pub mod rebase;
 pub mod refs;
 pub mod release;
@@ -110,12 +111,12 @@ pub fn run() {
                 }
             }
             let graphs = graph::Graphs::default();
-            let early = match store.state.lock() {
+            let (early, zoom) = match store.state.lock() {
                 Ok(state) => {
                     graphs.begin_early(&state);
-                    commands::Early::start(&state)
+                    (commands::Early::start(&state), state.zoom)
                 }
-                Err(_) => commands::Early::default(),
+                Err(_) => (commands::Early::default(), state::Zoom::default()),
             };
             app.manage(store);
             app.manage(early);
@@ -161,7 +162,12 @@ pub fn run() {
             if chosen.is_some() {
                 webview = webview.data_directory(dir.join("webview"));
             }
-            window.add_child(webview, PhysicalPosition::new(0, 0), window.inner_size()?)?;
+            let webview =
+                window.add_child(webview, PhysicalPosition::new(0, 0), window.inner_size()?)?;
+            // Before the page is read, so it is laid out once, at its size.
+            if zoom != state::Zoom::default() {
+                webview.set_zoom(zoom.factor())?;
+            }
             measure::mark("window");
             Ok(())
         })
@@ -175,6 +181,7 @@ pub fn run() {
             commands::open_session,
             commands::delete_session,
             commands::set_layout,
+            commands::set_zoom,
             commands::line,
             commands::open_line,
             commands::sidebar,
@@ -190,6 +197,8 @@ pub fn run() {
             details::file_log,
             details::blame,
             details::tracked_files,
+            outside::open_terminal,
+            outside::open_folder,
             working::watch_working_copy,
             release::release_state,
             release::release_plan,

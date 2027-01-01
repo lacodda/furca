@@ -50,6 +50,7 @@ import type { TagPushes } from './generated/TagPushes'
 import type { Tasks } from './generated/Tasks'
 import type { WindowState } from './generated/WindowState'
 import type { WorktreeLosses } from './generated/WorktreeLosses'
+import type { ZoomStep } from './generated/ZoomStep'
 
 /*
  * The commands of furca-desktop, typed. The shapes are generated from the
@@ -70,6 +71,9 @@ export const api = {
   openSession: (name: string) => invoke<Opened>('open_session', { name }),
   deleteSession: (name: string) => invoke<WindowState>('delete_session', { name }),
   setLayout: (layout: Layout) => invoke<WindowState>('set_layout', { layout }),
+  setZoom: (step: ZoomStep) => invoke<WindowState>('set_zoom', { step }),
+  openTerminal: (path: string) => invoke<void>('open_terminal', { path }),
+  openFolder: (path: string) => invoke<void>('open_folder', { path }),
   line: () => invoke<Line>('line'),
   openLine: () => invoke<Opened>('open_line'),
   sidebar: (path: string) => invoke<Sidebar>('sidebar', { path }),

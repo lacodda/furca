@@ -27,4 +27,8 @@ console: Array<number>,
 /**
  * Whether the console is open.
  */
-console_open: boolean, };
+console_open: boolean, 
+/**
+ * Whether the chosen commit's details are shown under the graph.
+ */
+details_open: boolean, };
