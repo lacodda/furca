@@ -2,11 +2,11 @@ name: Rerun
 
 # A run GitHub had no machine for says nothing about the commit: a job is
 # dropped with "not acquired by Runner", and what waited for it is skipped.
-# Such a run is started again from here, so nobody has to watch for it
-# (docs/adr/0032). A run where any job failed on its own is left as it is.
+# Such a run is started again from here, so nobody has to watch for it. A run
+# where any job failed on its own is left as it is.
 on:
   workflow_run:
-    workflows: [CI, Publish, Docs, Audit]
+    workflows: [CI, Publish, Docs, Audit, Update]
     types: [completed]
 
 permissions:
@@ -21,15 +21,16 @@ jobs:
       && github.event.workflow_run.run_attempt < 6
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
       API: repos/${{ github.repository }}
       RUN: ${{ github.event.workflow_run.id }}
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
     steps:
       - name: Start again what had no machine
         run: |
+          # The job `ci` only sums the others up: it failed because they did.
           jobs=$(gh api --paginate "$API/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')
+            --jq '.jobs[] | select(.name != "ci" and (.conclusion == "failure" or .conclusion == "cancelled")) | .id')
           if [ -z "$jobs" ]; then
             echo "no job to start again"
             exit 0
