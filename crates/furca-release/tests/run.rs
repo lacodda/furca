@@ -2457,6 +2457,21 @@ fn a_held_tag_trigger_comes_back_in_the_release_commit() {
     );
 }
 
+/// A pair whose `release.toml` runs `after` once the bump is written and waits
+/// for `new` to be there, `new` naming a file of its own for each version.
+fn with_a_new_file(gate: &str, after: &str) -> Pair {
+    let pair = with_commands_after_the_bump(gate, after);
+    let toml = pair.read("release.toml");
+    pair.write(
+        "release.toml",
+        &format!("{toml}new = [\"made/{{tag}}.txt\"]\n"),
+    );
+    pair.write("made/v0.2.0.txt", "made by 0.2.0\n");
+    pair.commit("test: a file each version makes", NOW - DAY);
+    git(&pair.work(), &["push", "--quiet"], NOW);
+    pair
+}
+
 /// A pair whose `release.toml` runs `after` once the bump is written, with a
 /// tracked `fixture.txt` for it to write.
 fn with_commands_after_the_bump(gate: &str, after: &str) -> Pair {
@@ -2532,8 +2547,101 @@ fn a_command_after_the_bump_that_fails_or_makes_an_untracked_file_stops_it() {
         stopped
             .details
             .iter()
-            .any(|d| d.starts_with("stray.txt: commit it once by hand")),
+            .any(|d| d.starts_with("stray.txt: name it in `bump.new`")),
         "{stopped:#?}"
     );
     assert!(pair.read("Cargo.toml").contains("version = \"0.2.0\""));
+}
+
+#[test]
+fn a_file_each_version_makes_goes_into_its_release_commit() {
+    let pair = with_a_new_file(PASS, r#""echo new> made/v0.3.0.txt""#);
+    let world = World::new(&pair);
+    let (report, _) = go(&pair, &world, Mode::Run);
+
+    assert!(report.released, "{report:#?}");
+    let held = git(&pair.work(), &["show", "v0.3.0:made/v0.3.0.txt"], NOW);
+    assert!(held.starts_with("new"), "{held}");
+    let commit = report.commit.clone().expect("a release commit");
+    let files = git(
+        &pair.work(),
+        &["show", "--name-status", "--format=", &commit],
+        NOW,
+    );
+    assert!(files.lines().any(|f| f == "A\tmade/v0.3.0.txt"), "{files}");
+}
+
+#[test]
+fn a_run_that_stops_removes_the_file_its_version_made() {
+    let pair = with_a_new_file(r#""exit 3""#, r#""echo new> made/v0.3.0.txt""#);
+    let head = pair.head();
+    let (report, _) = go(&pair, &World::new(&pair), Mode::Run);
+    assert_eq!(stopped_at(&report), "gate", "{report:#?}");
+    assert!(!pair.work().join("made/v0.3.0.txt").exists());
+    assert_eq!(pair.head(), head, "nothing is committed");
+
+    // One that was there before the run is given back as it was.
+    pair.write("made/v0.3.0.txt", "tried by hand\n");
+    let (report, _) = go(&pair, &World::new(&pair), Mode::Run);
+    assert_eq!(stopped_at(&report), "gate", "{report:#?}");
+    assert_eq!(pair.read("made/v0.3.0.txt"), "tried by hand\n");
+}
+
+#[test]
+fn a_version_that_did_not_make_its_file_is_not_released() {
+    let pair = with_a_new_file(PASS, r#""echo again>> fixture.txt""#);
+    let (report, _) = go(&pair, &World::new(&pair), Mode::Run);
+    assert_eq!(stopped_at(&report), "bump", "{report:#?}");
+    let stopped = report.stopped().expect("stopped");
+    assert_eq!(
+        stopped.summary,
+        "the commands after the bump did not make every new file"
+    );
+    assert!(
+        stopped.details[0].starts_with("made/v0.3.0.txt: `bump.new` names it"),
+        "{stopped:#?}"
+    );
+    // What the commands did do goes back as well.
+    assert_eq!(pair.read("fixture.txt"), "made by 0.2.0\n");
+    assert!(pair.read("Cargo.toml").contains("version = \"0.2.0\""));
+
+    pair.write(".gitignore", "made/v0.3*\n");
+    pair.commit("chore: ignore it", NOW - DAY);
+    git(&pair.work(), &["push", "--quiet"], NOW);
+    pair.write(
+        "release.toml",
+        &pair
+            .read("release.toml")
+            .replace("echo again>> fixture.txt", "echo new> made/v0.3.0.txt"),
+    );
+    pair.commit("chore: make it", NOW - DAY);
+    git(&pair.work(), &["push", "--quiet"], NOW);
+    let (report, _) = go(&pair, &World::new(&pair), Mode::Run);
+    let stopped = report.stopped().expect("stopped");
+    assert!(
+        stopped.details[0].contains("git ignores it"),
+        "{stopped:#?}"
+    );
+}
+
+#[test]
+fn a_new_file_is_a_path_of_the_repository_that_a_command_makes() {
+    for (bump, wrong) in [
+        ("new = [\"made/{tag}.txt\"]", "there are none"),
+        ("after = [\"x\"]\nnew = [\"../{tag}.txt\"]", "not a path"),
+        ("after = [\"x\"]\nnew = [\"C:/made.txt\"]", "not a path"),
+        (
+            "after = [\"x\"]\nnew = [\"made/{date}.txt\"]",
+            "placeholder",
+        ),
+    ] {
+        let pair = Pair::new(PASS);
+        let toml = pair.read("release.toml");
+        pair.write("release.toml", &format!("{toml}\n[bump]\n{bump}\n"));
+        let refused = Release::open(pair.work())
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(refused.contains(wrong), "{bump}: {refused}");
+    }
 }

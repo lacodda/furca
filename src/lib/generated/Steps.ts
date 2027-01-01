@@ -17,7 +17,11 @@ bump: Array<Edit>,
  * The commands run once the new number is written, whose changes go into
  * the release commit.
  */
-after_bump: Array<string>, changelog: string, gate: Array<string>, commit: string | null, ci: CiStep, tag: string | null, 
+after_bump: Array<string>, 
+/**
+ * The files those commands make for this release, added to its commit.
+ */
+new_files: Array<string>, changelog: string, gate: Array<string>, commit: string | null, ci: CiStep, tag: string | null, 
 /**
  * The remotes the branch and the tag also go to, once the tag is out.
  */

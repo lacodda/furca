@@ -282,7 +282,7 @@ standard output at the end. Lists are shortened here.
 | Step | What it does | It stops when |
 | --- | --- | --- |
 | `plan` | Makes the plan. The branch must follow a remote whose CI furca can read, the working tree must be clean, and the remote must have nothing the branch lacks. | A check fails. |
-| `bump` | Rewrites every place in `steps.bump` and nothing else, keeping each file's formatting: comments, key order, line endings. A Cargo workspace's tracked `Cargo.lock` is bumped with it, so a build does not change it later. A held tag trigger is put back. Then runs `bump.after` from the root, as the gate runs its commands, and takes the tracked files they changed into the release's edits: they go into the release commit, or back with the rest. | A file no longer says what the plan saw, or a command after the bump fails or makes a file git does not track. |
+| `bump` | Rewrites every place in `steps.bump` and nothing else, keeping each file's formatting: comments, key order, line endings. A Cargo workspace's tracked `Cargo.lock` is bumped with it, so a build does not change it later. A held tag trigger is put back. Then runs `bump.after` from the root, as the gate runs its commands, and takes the tracked files they changed into the release's edits: they go into the release commit, or back with the rest. So do the files `bump.new` names. | A file no longer says what the plan saw, a command after the bump fails or makes a file nobody named, or one that `bump.new` names is not there. |
 | `changelog` | Renders the release's section with [git-cliff](https://git-cliff.org/) from the repository's `cliff.toml` (git-cliff's default without one); a type of commit the configuration says nothing of gets a heading with a name, `Style` and not `style`. Puts it under the changelog's header. Everything already in the file stays byte for byte. | - |
 | `gate` | Runs `gate.commands` one by one from the root, through `cmd /C` on Windows and `sh -c` elsewhere, their output on the terminal. | A command fails, or the gate changed a tracked file: a gate checks, it does not edit. |
 | `commit` | Commits the release's edits as `chore(release): vX.Y.Z` with your own `git`, hooks and all. | git refuses. |
@@ -659,7 +659,8 @@ reported at once; an unknown key is a problem, not something to ignore.
 | `project.manifests` | Every file that carries the version: a `Cargo.toml` (a package, or a workspace root that brings in its members) or a JSON file with a top-level `"version"`, whose exact pins on the other JSON files here move too. |
 | `project.as_written` | Files, or directories ending in `/`, whose versions are left as written. The changelog always is. |
 | `project.mirrors` | The other remotes the release goes to, by the names `git remote` gives them: the branch and the tag, once the tag is out. Names only - the addresses stay in each clone's own configuration, and a clone without such a remote pushes nothing there. |
-| `bump.after` | Shell commands run from the root once the new number is written and before the gate, in order: what only the new version can make, such as a fixture its own binary writes. The tracked files they change are committed with the bump. A file they make that git does not track stops the run - nothing would commit it - so commit it once by hand first. |
+| `bump.after` | Shell commands run from the root once the new number is written and before the gate, in order: what only the new version can make, such as a fixture its own binary writes. The tracked files they change are committed with the bump. A file they make that git does not track stops the run - nothing would commit it - unless `bump.new` names it. |
+| `bump.new` | Files that `bump.after` makes for the first time in every release, as paths from the root with `{tag}` and `{version}` filled in: `["tests/fixtures/exports/{tag}.json"]` for a product that keeps a sample written by each version. They are added to the release commit, and removed again by a run that stops before it. A run whose commands did not make one of them stops. |
 | `gate.commands` | Shell commands run from the root, in order; the first to fail stops the release before anything is committed. Keep it to what takes seconds: what needs a build is CI's, and the `ci` step waits for it before the tag. |
 | `ci.provider` | `github` or `forgejo`. |
 | `ci.workflow` | The workflow that has to be green on the release commit before it is tagged, as a file in `.github/workflows/` or `.forgejo/workflows/`. |
@@ -702,6 +703,7 @@ $ furca release plan --json
       { "path": "README.md", "at": "line 50", "from": "v0.2.0", "to": "v0.3.0" }
     ],
     "after_bump": [],
+    "new_files": [],
     "changelog": "CHANGELOG.md",
     "gate": ["cargo fmt --all --check"],
     "commit": "chore(release): v0.3.0",
@@ -736,6 +738,7 @@ Lists are shortened here to one entry each.
 | `checks[].status` | `pass`, `warn`, `fail`, or `skip` for a source that was not asked. |
 | `steps.bump` | Every edit the bump makes: a manifest key, or a line of a text. |
 | `steps.after_bump` | The commands `bump.after` runs once the new number is written. |
+| `steps.new_files` | The files those commands make for this release: `bump.new` with the tag and the version filled in. |
 | `steps.mirrors` | The remotes of `project.mirrors` this clone has. |
 | `steps.publish[].first` | `true` when the registry has never seen the package. |
 | `steps.verify` | What the `verify` step looks at. |

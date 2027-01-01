@@ -23,7 +23,7 @@
 //! pass sets it itself - is taken from the remote, not made a second time.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use crate::bump::{self, Touched};
 use crate::changelog;
 use crate::channels::{CHANNELS, PutOut};
-use crate::config::{PageAssets, Provider};
+use crate::config::{PageAssets, Provider, filled};
 use crate::due::release_subject;
 use crate::error::Error;
 use crate::hosting::{Forge, Page, Run, State, Waited, Watch, failures};
@@ -804,35 +804,38 @@ impl Release {
     }
 
     /// Runs the commands `[bump] after` names, now that the new number is
-    /// written, and takes what they changed into the release's edits, so it is
-    /// committed with the bump or taken back with it. The files they changed,
-    /// in words; `None` when one failed or made a file git does not track, and
-    /// the run stopped.
+    /// written, and takes what they changed and the files `new` names into the
+    /// release's edits, so they are committed with the bump or taken back with
+    /// it. What they did, in words; `None` when one failed, made a file nobody
+    /// named or did not make one that is, and the run stopped.
     fn after_bump(
         &self,
         runner: &Runner,
         report: &mut Report,
         state: &mut Checkpoint,
     ) -> Result<Option<Vec<String>>, Error> {
-        let commands: Vec<String> = self
-            .config
-            .bump
-            .after
-            .iter()
-            .filter(|c| !c.trim().is_empty())
-            .cloned()
-            .collect();
+        let bump = &self.config.bump;
+        let commands: Vec<&String> = bump.after.iter().filter(|c| !c.trim().is_empty()).collect();
         if commands.is_empty() {
             return Ok(Some(Vec::new()));
         }
-        let untracked_before: BTreeSet<String> = self
-            .repo
-            .status()?
-            .untracked
-            .into_iter()
-            .map(|file| file.path)
+        let untracked = || -> Result<BTreeSet<String>, Error> {
+            let files = self.repo.status()?.untracked.into_iter();
+            Ok(files.map(|file| file.path).collect())
+        };
+        let expected: BTreeSet<String> = bump
+            .new
+            .iter()
+            .map(|name| filled(name, &state.tag, &state.version))
             .collect();
-        for command in &commands {
+        let untracked_before = untracked()?;
+        // One that is there before its time is kept as it was, for a run that
+        // stops.
+        let mut earlier: BTreeMap<String, String> = BTreeMap::new();
+        for path in untracked_before.intersection(&expected) {
+            earlier.insert(path.clone(), self.text_of(path)?);
+        }
+        for command in commands {
             runner.say("bump", command);
             let code = runner
                 .machine
@@ -857,39 +860,12 @@ impl Release {
             }
         }
 
-        let made: Vec<String> = self
-            .repo
-            .status()?
-            .untracked
-            .into_iter()
-            .map(|file| file.path)
-            .filter(|path| !untracked_before.contains(path))
-            .collect();
-        if !made.is_empty() {
-            self.stop_local(
-                report,
-                state,
-                "bump",
-                "a command after the bump made files git does not track".to_owned(),
-                made.iter()
-                    .map(|path| {
-                        format!("{path}: commit it once by hand, or have the command leave it")
-                    })
-                    .chain(["the release edits were taken back".to_owned()])
-                    .collect(),
-            )?;
-            return Ok(None);
-        }
-
         // What they changed joins the release's edits: a file the bump wrote is
-        // taken as it is now, and any other is taken back to what HEAD holds.
+        // taken as it is now, any other is taken back to what HEAD holds, and a
+        // new one is removed again.
         let mut changed = Vec::new();
         for path in self.repo.changed_paths()? {
-            let full = self.root.join(&path);
-            let now = std::fs::read_to_string(&full).map_err(|source| Error::Read {
-                path: full.clone(),
-                source,
-            })?;
+            let now = self.text_of(&path)?;
             match state.touched.iter_mut().find(|file| file.path == path) {
                 Some(file) if file.after == now => {}
                 Some(file) => {
@@ -901,7 +877,7 @@ impl Release {
                 None => {
                     let held = self.repo.file_at("HEAD", &path)?.unwrap_or_default();
                     let before = String::from_utf8(held).map_err(|_| Error::Read {
-                        path: full.clone(),
+                        path: self.root.join(&path),
                         source: std::io::Error::new(
                             std::io::ErrorKind::InvalidData,
                             "HEAD holds it as bytes that are not UTF-8",
@@ -909,16 +885,71 @@ impl Release {
                     })?;
                     state.touched.push(Touched {
                         path: path.clone(),
-                        before,
+                        before: Some(before),
                         after: now,
                     });
                     changed.push(format!("{path}: changed by the commands after the bump"));
                 }
             }
         }
+        let untracked = untracked()?;
+        for path in untracked.intersection(&expected) {
+            state.touched.push(Touched {
+                path: path.clone(),
+                before: earlier.remove(path),
+                after: self.text_of(path)?,
+            });
+            changed.push(format!("{path}: made by the commands after the bump"));
+        }
         state.touched.sort_by(|a, b| a.path.cmp(&b.path));
         save(&self.checkpoint_path(), state)?;
-        Ok(Some(changed))
+
+        let stray: Vec<String> = untracked
+            .difference(&untracked_before)
+            .filter(|path| !expected.contains(*path))
+            .map(|path| {
+                format!(
+                    "{path}: name it in `bump.new` when each release makes its own, \
+                     commit it once by hand, or have the command leave it"
+                )
+            })
+            .collect();
+        let mut missing = Vec::new();
+        for path in expected.difference(&untracked) {
+            if self.repo.file_at("HEAD", path)?.is_none() {
+                missing.push(if self.root.join(path).is_file() {
+                    format!("{path}: git ignores it, so nothing would commit it")
+                } else {
+                    format!("{path}: `bump.new` names it, and it is not there")
+                });
+            }
+        }
+        let wrong = if !stray.is_empty() {
+            "a command after the bump made files git does not track"
+        } else if !missing.is_empty() {
+            "the commands after the bump did not make every new file"
+        } else {
+            return Ok(Some(changed));
+        };
+        let taken_back = "the release edits were taken back".to_owned();
+        self.stop_local(
+            report,
+            state,
+            "bump",
+            wrong.to_owned(),
+            stray
+                .into_iter()
+                .chain(missing)
+                .chain([taken_back])
+                .collect(),
+        )?;
+        Ok(None)
+    }
+
+    /// The text of the file at `path`, relative to the root.
+    fn text_of(&self, path: &str) -> Result<String, Error> {
+        let full = self.root.join(path);
+        std::fs::read_to_string(&full).map_err(|source| Error::Read { path: full, source })
     }
 
     fn changelog(
@@ -974,7 +1005,7 @@ impl Release {
         let after = changelog::insert(&before, &section);
         let file = Touched {
             path: relative.clone(),
-            before,
+            before: Some(before),
             after,
         };
         bump::write(&self.root, std::slice::from_ref(&file))?;

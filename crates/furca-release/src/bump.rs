@@ -16,14 +16,15 @@ use crate::error::Error;
 use crate::manifest::{Field, Place};
 use crate::texts::Mention;
 
-/// A file a run rewrote: its text before and after, so that a run stopped
-/// before its commit can put it back - and can tell when someone else has
-/// changed it since.
+/// A file a run rewrote or made: its text before and after, so that a run
+/// stopped before its commit can put it back - and can tell when someone else
+/// has changed it since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Touched {
     /// The file, relative to the root, with `/` separators.
     pub path: String,
-    pub before: String,
+    /// `None` for a file there was none of: taken back, it is gone again.
+    pub before: Option<String>,
     pub after: String,
 }
 
@@ -73,7 +74,7 @@ pub(crate) fn apply(
         if after != before {
             touched.push(Touched {
                 path: path.to_owned(),
-                before,
+                before: Some(before),
                 after,
             });
         }
@@ -89,7 +90,7 @@ pub(crate) fn write(root: &Path, touched: &[Touched]) -> Result<(), Error> {
         let full = root.join(&file.path);
         if let Err(source) = std::fs::write(&full, &file.after) {
             for done in &touched[..index] {
-                let _ = std::fs::write(root.join(&done.path), &done.before);
+                let _ = put(&root.join(&done.path), done.before.as_deref());
             }
             return Err(Error::Write { path: full, source });
         }
@@ -97,19 +98,28 @@ pub(crate) fn write(root: &Path, touched: &[Touched]) -> Result<(), Error> {
     Ok(())
 }
 
+/// Gives the file `full` the text it is to hold, or removes it.
+fn put(full: &Path, text: Option<&str>) -> std::io::Result<()> {
+    match text {
+        Some(text) => std::fs::write(full, text),
+        None => std::fs::remove_file(full),
+    }
+}
+
 /// Puts back what a run wrote: each file that still holds the run's text
-/// gets its old text again. Returns the files someone has changed since,
-/// which are left as they are.
+/// gets its old text again, and one the run made is removed. Returns the files
+/// someone has changed since, which are left as they are.
 pub(crate) fn take_back(root: &Path, touched: &[Touched]) -> Result<Vec<String>, Error> {
     let mut changed = Vec::new();
     for file in touched {
         let full = root.join(&file.path);
-        let now = std::fs::read_to_string(&full).map_err(|source| Error::Read {
-            path: full.clone(),
-            source,
-        })?;
-        if now == file.after {
-            std::fs::write(&full, &file.before).map_err(|source| Error::Write {
+        let now = match std::fs::read_to_string(&full) {
+            Ok(now) => Some(now),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && file.before.is_none() => None,
+            Err(source) => return Err(Error::Read { path: full, source }),
+        };
+        if now.as_ref() == Some(&file.after) {
+            put(&full, file.before.as_deref()).map_err(|source| Error::Write {
                 path: full.clone(),
                 source,
             })?;

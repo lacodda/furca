@@ -98,6 +98,13 @@ fn system_of(asset: &str) -> Option<System> {
     }
 }
 
+/// Whether `name` asks for anything but the `{tag}` and the `{version}`.
+fn has_other_placeholder(name: &str) -> bool {
+    name.replace("{tag}", "")
+        .replace("{version}", "")
+        .contains(['{', '}'])
+}
+
 /// A file's name for one release, `{tag}` and `{version}` filled in.
 pub(crate) fn filled(name: &str, tag: &str, version: &semver::Version) -> String {
     name.replace("{tag}", tag)
@@ -136,9 +143,14 @@ pub struct Bump {
     /// before the gate, in order: what has to be made by the new version
     /// itself, such as a fixture its own binary writes. The files they change
     /// go into the release commit with the bump; a file they make that git
-    /// does not track stops the run, since nothing would commit it.
+    /// does not track stops the run, unless `new` names it.
     #[serde(default)]
     pub after: Vec<String>,
+    /// The files those commands make for the first time in each release, with
+    /// `{tag}` and `{version}` filled in: they are added to the release commit,
+    /// and a run whose commands did not make one stops.
+    #[serde(default)]
+    pub new: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,16 +351,31 @@ impl Config {
             }
         }
 
+        if !self.bump.new.is_empty() && self.bump.after.iter().all(|c| c.trim().is_empty()) {
+            problems.push(
+                "`bump.new` names files for the commands of `bump.after` to make, and there are none"
+                    .to_owned(),
+            );
+        }
+        for path in &self.bump.new {
+            if path.split('/').any(|part| matches!(part, "" | "." | ".."))
+                || path.contains(['\\', ':'])
+            {
+                problems.push(format!(
+                    "the `bump.new` entry `{path}` is not a path from the root with `/` in it"
+                ));
+            } else if has_other_placeholder(path) {
+                problems.push(format!(
+                    "the `bump.new` entry `{path}` has a placeholder other than {{tag}} and {{version}}"
+                ));
+            }
+        }
         if let Some(page) = &self.page {
             if page.assets.is_empty() {
                 problems.push("`page.assets` names no file".to_owned());
             }
             for asset in &page.assets {
-                let unknown = asset
-                    .replace("{tag}", "")
-                    .replace("{version}", "")
-                    .contains(['{', '}']);
-                if unknown {
+                if has_other_placeholder(asset) {
                     problems.push(format!(
                         "the asset `{asset}` has a placeholder other than {{tag}} and {{version}}"
                     ));
