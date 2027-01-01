@@ -30,8 +30,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       due: ${{ steps.due.outputs.due || 'false' }}
-      version: ${{ steps.due.outputs.version }}
-      tag: ${{ steps.due.outputs.tag }}
+      # What the manifests say, due or not: what is built below is packed and
+      # installed on every push, under the name it would go out by.
+      version: ${{ steps.number.outputs.version }}
+      tag: ${{ steps.number.outputs.tag }}
       early: ${{ steps.due.outputs.early }}
       os: ${{ steps.os.outputs.os }}
     steps:
@@ -43,7 +45,10 @@ jobs:
       - name: Is the number new
         id: number
         run: |
-          tag="v$(jq -r .version package.json)"
+          version="$(jq -r .version package.json)"
+          tag="v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
             echo "new=true" >> "$GITHUB_OUTPUT"
           else
@@ -282,12 +287,12 @@ jobs:
             echo "::endgroup::"
           done <<< "$groups"
 
-  # The desktop bundle is what a user actually installs; a green `cargo test`
-  # does not prove it links, and a linked binary does not prove it packages.
-  # Every installer the three platforms make is kept with the run; the release
-  # page carries them once installers are signed (v0.23).
-  bundle:
-    name: bundle (${{ matrix.os }})
+  # The window as people install it: a green `cargo test` does not prove it
+  # links, and a linked program does not prove it packages or installs. Packed
+  # under the names of the release page and installed by the scripts in tools/,
+  # from a page of releases this machine serves.
+  window:
+    name: window (${{ matrix.os }})
     needs: plan
     runs-on: >-
       ${{ matrix.os == 'macos-latest' && github.event_name != 'schedule'
@@ -296,6 +301,12 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.os) }}
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      TARGET: >-
+        ${{ matrix.os == 'ubuntu-latest' && 'x86_64-unknown-linux-gnu'
+        || matrix.os == 'windows-latest' && 'x86_64-pc-windows-msvc' || 'aarch64-apple-darwin' }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux build deps (webkit2gtk for Tauri)
@@ -310,31 +321,69 @@ jobs:
           check-latest: true
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
-      - name: Build and bundle the application
-        run: pnpm tauri build
+      - name: Build and bundle the window
+        shell: bash
+        run: pnpm tauri build --target "$TARGET"
+      - name: Gather what the page carries
+        shell: bash
+        run: |
+          mkdir bundles
+          made="target/$TARGET/release/bundle"
+          case "$RUNNER_OS" in
+            Windows) cp "$made/nsis/Furca_${VERSION}_x64-setup.exe" bundles/ ;;
+            Linux) cp "$made/appimage/Furca_${VERSION}_amd64.AppImage" bundles/ ;;
+            # The application and not a disk image: the updater and the script
+            # both take it as it is, and no window has to be opened for either.
+            macOS)
+              codesign --verify --deep --strict "$made/macos/Furca.app"
+              COPYFILE_DISABLE=1 tar -czf "bundles/Furca_${VERSION}_aarch64.app.tar.gz" -C "$made/macos" Furca.app
+              ;;
+          esac
+          ls -l bundles
+      - name: Install it the way a person does
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ] && [ "$(uname -m)" != arm64 ]; then
+            echo "::notice::an arm64 window is not installed on an Intel machine"
+            exit 0
+          fi
+          mkdir -p served/releases/download
+          cp -r bundles "served/releases/download/$TAG"
+          python=$(command -v python3 || command -v python)
+          "$python" -m http.server 8517 --bind 127.0.0.1 --directory served > /dev/null 2>&1 &
+          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:8517/
+          export FURCA_RELEASES=http://127.0.0.1:8517/releases FURCA_VERSION="$TAG"
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Windows PowerShell started from PowerShell 7, and the script piped
+            # into it: the way that forgives the least. Twice: an update goes
+            # over an installed one.
+            for time in first second; do
+              echo "$time"
+              pwsh -NoProfile -Command 'powershell -NoProfile -Command "Get-Content -Raw tools/install-window.ps1 | Invoke-Expression"; exit $LASTEXITCODE'
+            done
+            test -f "$LOCALAPPDATA/Furca/uninstall.exe"
+          else
+            sh tools/install-window.sh
+            sh tools/install-window.sh
+            test -x "$(readlink "$HOME/.local/bin/furca-desktop")"
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: bundle-${{ matrix.os }}
-          path: |
-            target/release/bundle/msi/*.msi
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/deb/*.deb
-            target/release/bundle/rpm/*.rpm
-            target/release/bundle/appimage/*.AppImage
-            target/release/bundle/dmg/*.dmg
+          path: bundles
           if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
 
-  # The CLI is what the release page carries. The window exists since v0.7, but
-  # its installers wait for signing (v0.23): an unsigned installer on the release
-  # page is one SmartScreen and Gatekeeper refuse.
   cli:
     name: cli (${{ matrix.os }})
     needs: plan
-    if: needs.plan.outputs.due == 'true'
     runs-on: >-
-      ${{ matrix.os == 'macos-latest'
+      ${{ matrix.os == 'macos-latest' && github.event_name != 'schedule'
       && contains(fromJSON('["1", "3", "5"]'), github.run_attempt) && 'macos-26-intel' || matrix.os }}
     strategy:
       fail-fast: false
@@ -350,12 +399,17 @@ jobs:
         run: |
           case "$RUNNER_OS" in
             Windows) target=x86_64-pc-windows-msvc ;;
-            Linux) target=x86_64-unknown-linux-gnu ;;
+            # Linked statically: built against this runner's C library, it did
+            # not start on Ubuntu 22.04, Debian 12 or Alpine.
+            Linux) target=x86_64-unknown-linux-musl ;;
             macOS) target=aarch64-apple-darwin ;;
           esac
           echo "TARGET=$target" >> "$GITHUB_ENV"
           rustup toolchain install stable --profile minimal --no-self-update --target "$target"
           rustup default stable
+      - name: Take the C compiler for a static build
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: Swatinem/rust-cache@v2
       - name: Build the furca CLI
         shell: bash
@@ -370,15 +424,42 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then program=furca.exe; fi
           mkdir -p "$name" archives
           cp "target/$TARGET/release/$program" "$name/"
-          # An arm64 program does not run on the Intel machine that built it.
-          if [ "$RUNNER_OS" != macOS ] || [ "$(uname -m)" = arm64 ]; then
-            test "$("$name/$program" --version)" = "furca $VERSION"
-          fi
           if [ "$RUNNER_OS" = Windows ]; then
             7z a -tzip "archives/$name.zip" "$name" > /dev/null
           else
             tar -czf "archives/$name.tar.gz" "$name"
           fi
+      - name: Start it on other Linuxes
+        if: runner.os == 'Linux'
+        run: |
+          for image in ubuntu:22.04 debian:12 alpine:latest; do
+            said=$(docker run --rm -v "$PWD/furca-$TAG-$TARGET:/built:ro" "$image" /built/furca --version)
+            echo "$image: $said"
+            test "$said" = "furca $VERSION"
+          done
+      - name: Install it the way a person does
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ] && [ "$(uname -m)" != arm64 ]; then
+            echo "::notice::an arm64 furca does not run on an Intel machine"
+            exit 0
+          fi
+          mkdir -p served/releases/download
+          cp -r archives "served/releases/download/$TAG"
+          python=$(command -v python3 || command -v python)
+          "$python" -m http.server 8517 --bind 127.0.0.1 --directory served > /dev/null 2>&1 &
+          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:8517/
+          export FURCA_RELEASES=http://127.0.0.1:8517/releases FURCA_VERSION="$TAG" FURCA_NO_PATH=1
+          export FURCA_INSTALL_DIR="$PWD/installed"
+          for time in first second; do
+            echo "$time"
+            if [ "$RUNNER_OS" = Windows ]; then
+              pwsh -NoProfile -Command 'powershell -NoProfile -Command "Get-Content -Raw tools/install.ps1 | Invoke-Expression"; exit $LASTEXITCODE'
+            else
+              sh tools/install.sh
+            fi
+            test "$(installed/furca --version)" = "furca $VERSION"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.os }}
@@ -388,9 +469,67 @@ jobs:
           # The archives are compressed already.
           compression-level: 0
 
+  # What an installed window reads to learn of this release, and holds its
+  # bundles to (docs/adr/0033). In a job of its own, because the key is used in
+  # this one and in no other: the jobs above run what every dependency brings,
+  # and none of that needs to be near it.
+  feed:
+    name: latest.json
+    needs: [plan, window, cli]
+    if: needs.plan.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          check-latest: true
+          cache: pnpm
+      # The signer is Tauri's own command line, and nothing else is run here.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bundle-*
+          path: bundles
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: cli-ubuntu-latest
+          path: cli
+      # Until the window is built with a key there is nothing to sign for: the
+      # feed goes out unsigned, and an installed window shows the command.
+      - name: Sign the bundles
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$(jq -r .plugins.updater.pubkey src-tauri/tauri.conf.json)" ]; then
+            echo "::notice::the window has no key to check a signature with yet: nothing is signed"
+            exit 0
+          fi
+          for bundle in bundles/Furca_*; do
+            pnpm tauri signer sign --app-version "$VERSION" "$bundle"
+          done
+      - name: Write latest.json
+        run: |
+          tar -xzf "cli/furca-$TAG-x86_64-unknown-linux-musl.tar.gz"
+          mkdir page
+          "./furca-$TAG-x86_64-unknown-linux-musl/furca" release feed "$TAG" --bundles bundles --json > page/latest.json
+          jq 'del(.notes)' page/latest.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: feed
+          path: page
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: publish
-    needs: [plan, frontend, backend, docs, budgets, window-budgets, action, msrv, bundle, cli]
+    needs: [plan, frontend, backend, docs, budgets, window-budgets, action, msrv, window, cli, feed]
     if: needs.plan.outputs.due == 'true' && github.repository == 'lacodda/furca'
     runs-on: ubuntu-latest
     permissions:
@@ -424,7 +563,7 @@ jobs:
         if: steps.still.outputs.due == 'true'
         run: |
           mkdir page
-          cp built/cli-*/* page/
+          cp built/cli-*/* built/bundle-*/* built/feed/* page/
           for measured in built/budgets-*; do
             os="${measured#built/budgets-}"
             case "$os" in
@@ -438,8 +577,8 @@ jobs:
           done
           if [ "$EARLY" != true ]; then
             # The program this very run built says what each channel offers now.
-            tar -xzf "page/furca-$TAG-x86_64-unknown-linux-gnu.tar.gz"
-            "./furca-$TAG-x86_64-unknown-linux-gnu/furca" release channels --with "$TAG" --json > page/channels.json
+            tar -xzf "page/furca-$TAG-x86_64-unknown-linux-musl.tar.gz"
+            "./furca-$TAG-x86_64-unknown-linux-musl/furca" release channels --with "$TAG" --json > page/channels.json
           fi
           ls -l page
       # Cut from CHANGELOG.md as written, not rendered again from the commits.

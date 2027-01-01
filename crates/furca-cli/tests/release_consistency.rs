@@ -515,6 +515,9 @@ fn the_release_waits_for_every_job_of_ci() {
     let (others, publish) = jobs.split_at(jobs.len() - 1);
     assert_eq!(publish, ["publish"], "the release is the last job");
     let waited: Vec<&str> = ci
+        .split_once("\n  publish:\n")
+        .expect("the last job's own lines")
+        .1
         .lines()
         .find_map(|line| line.strip_prefix("    needs: [")?.strip_suffix(']'))
         .expect("publish names what it waits for")
@@ -533,7 +536,7 @@ fn the_installers_unpack_what_the_release_packs() {
     );
     for target in [
         "x86_64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
         "aarch64-apple-darwin",
     ] {
         assert!(

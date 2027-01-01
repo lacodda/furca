@@ -5,8 +5,10 @@ description: Install the furca CLI and read your first repository.
 
 ## Install
 
-The `furca` CLI installs from the release. The desktop window builds from a
-checkout until its installers are signed - see [The window](/furca/guides/the-window/).
+The `furca` command and the desktop window are two installs, and each works without
+the other.
+
+### The command
 
 One line on Windows (PowerShell):
 
@@ -26,9 +28,25 @@ MSYS2 or Cygwin stops with a pointer to `install.ps1` rather than installing
 anything.
 :::
 
+### The window
+
+```powershell
+irm https://raw.githubusercontent.com/lacodda/furca/main/tools/install-window.ps1 | iex   # Windows
+```
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lacodda/furca/main/tools/install-window.sh | sh   # macOS, Linux
+```
+
+It goes among your own applications, without an administrator, and says when there is
+a newer version - see [The window](/furca/guides/the-window/#updates).
+
+### By hand
+
 Or download the archive for your platform from
 [Releases](https://github.com/lacodda/furca/releases/latest) (Windows x86_64,
-Linux x86_64, macOS arm64), unpack it and put `furca` on your `PATH`.
+Linux x86_64, macOS arm64), unpack it and put `furca` on your `PATH`. The Linux one
+is a static build and runs on any distribution.
 
 ### Installer options
 

@@ -42,15 +42,31 @@ name = "furca-release"
 manifest = "crates/furca-release/Cargo.toml"
 
 # The files the release page has to carry: checked after the publish, and
-# against the targets the installers ask for before the tag. channels.json is the
-# list of update channels, made anew with every release.
+# against the targets the installers ask for before the tag. The window goes out
+# as what updates it: a setup, an AppImage, the application itself. channels.json
+# is the list of update channels, made anew with every release, and latest.json
+# is what an installed window reads of this one.
 [page]
 assets = [
     "furca-{tag}-x86_64-pc-windows-msvc.zip",
-    "furca-{tag}-x86_64-unknown-linux-gnu.tar.gz",
+    "furca-{tag}-x86_64-unknown-linux-musl.tar.gz",
     "furca-{tag}-aarch64-apple-darwin.tar.gz",
+    "Furca_{version}_x64-setup.exe",
+    "Furca_{version}_amd64.AppImage",
+    "Furca_{version}_aarch64.app.tar.gz",
+    "latest.json",
     "channels.json",
 ]
+
+# What updates an installed window on each system. Its key is in the config: a
+# bundle that is not signed with it does not go out.
+[updates]
+config = "src-tauri/tauri.conf.json"
+
+[updates.bundles]
+windows-x86_64 = "Furca_{version}_x64-setup.exe"
+linux-x86_64 = "Furca_{version}_amd64.AppImage"
+darwin-aarch64 = "Furca_{version}_aarch64.app.tar.gz"
 
 # The CLI is installed for the owner from the release by the installers in
 # tools/, and proven to be the release's own build.

@@ -32,6 +32,22 @@ use crate::plan::{Check, Status};
 /// the one built for the same machine.
 pub const TARGET: &str = env!("FURCA_RELEASE_TARGET");
 
+/// The names a program of this machine may go by. A Linux release is linked
+/// against one C library or the other, and which of them this furca was linked
+/// against says nothing of the product it looks at. The own one comes first.
+fn targets_here() -> [String; 2] {
+    twins(TARGET)
+}
+
+fn twins(target: &str) -> [String; 2] {
+    let other = match target.rsplit_once("-linux-") {
+        Some((machine, "musl")) => format!("{machine}-linux-gnu"),
+        Some((machine, "gnu")) => format!("{machine}-linux-musl"),
+        _ => target.to_owned(),
+    };
+    [target.to_owned(), other]
+}
+
 /// The installers, relative to the root: the line's standard pair.
 pub const INSTALLERS: [&str; 2] = ["tools/install.ps1", "tools/install.sh"];
 
@@ -463,8 +479,9 @@ pub(crate) fn install(
         "comparing {} with the release's own build",
         speaking[0].0.display()
     ));
-    let named = files
-        .get(TARGET)
+    let named = targets_here()
+        .iter()
+        .find_map(|target| files.get(target))
         .map(|file| config::filled(file, tag, version));
     // The release's build among the copies, or why the first is not it.
     let mut stands = None;
@@ -696,10 +713,11 @@ fn released_build(
         }
         return program_in(forge, tag, file, bin);
     }
-    let archives = page
-        .assets
+    let targets = targets_here();
+    let archives = targets
         .iter()
-        .filter(|a| a.contains(TARGET) && archive_kind(a).is_some());
+        .flat_map(|target| page.assets.iter().filter(move |a| a.contains(target)))
+        .filter(|a| archive_kind(a).is_some());
     for asset in archives {
         if let Some(found) = program_in(forge, tag, asset, bin)? {
             return Ok(Some(found));
@@ -975,6 +993,19 @@ LIBC="$ARCH-unknown-linux-musl""#;
             ]
         );
         assert!(targets("the pc-unknown words of prose").is_empty());
+    }
+
+    #[test]
+    fn a_linux_program_is_looked_for_under_both_its_names() {
+        assert_eq!(
+            twins("x86_64-unknown-linux-musl"),
+            ["x86_64-unknown-linux-musl", "x86_64-unknown-linux-gnu"]
+        );
+        assert_eq!(
+            twins("aarch64-unknown-linux-gnu")[1],
+            "aarch64-unknown-linux-musl"
+        );
+        assert_eq!(twins("x86_64-pc-windows-msvc")[1], "x86_64-pc-windows-msvc");
     }
 
     /// npm's launcher as npm writes it on Windows, a pnpm one, and a link.

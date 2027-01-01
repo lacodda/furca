@@ -34,6 +34,12 @@ use furca_release::{
 };
 use serde::Serialize;
 
+/// musl's own allocator is slow when many threads allocate at once, which is
+/// what reading a history does.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(Parser)]
 #[command(
     name = "furca",

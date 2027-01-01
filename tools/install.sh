@@ -6,7 +6,7 @@ set -eu
 REPO="lacodda/furca"
 
 case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64) TARGET="x86_64-unknown-linux-gnu" ;;
+    Linux-x86_64) TARGET="x86_64-unknown-linux-musl" ;;
     Darwin-arm64) TARGET="aarch64-apple-darwin" ;;
     # Git Bash, MSYS2 and Cygwin run this script happily on Windows, where it
     # has no business being: the Windows build is installed by install.ps1.
@@ -25,13 +25,18 @@ case "$(uname -s)-$(uname -m)" in
         ;;
 esac
 
+# Where the releases are: GitHub's page of them, unless FURCA_RELEASES names
+# another - a mirror, or the test that serves a release from the machine it runs
+# on.
+RELEASES="${FURCA_RELEASES:-https://github.com/$REPO/releases}"
+
 # The tag comes from the /releases/latest redirect rather than the REST API:
 # unauthenticated API calls are capped at 60 per hour per IP, and an installer
 # that fails because someone else on the same address ran it is no installer.
 # FURCA_VERSION pins a specific release.
 TAG="${FURCA_VERSION:-}"
 if [ -z "$TAG" ]; then
-    LOCATION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" || true)
+    LOCATION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$RELEASES/latest" || true)
     TAG="${LOCATION##*/}"
 fi
 case "$TAG" in
@@ -43,16 +48,34 @@ case "$TAG" in
 esac
 
 NAME="furca-$TAG-$TARGET"
-URL="https://github.com/$REPO/releases/download/$TAG/$NAME.tar.gz"
+URL="$RELEASES/download/$TAG/$NAME.tar.gz"
+# The build for Linux used to be linked against glibc, and was named so.
+if [ "$TARGET" != "${TARGET%musl}" ] && ! curl -fsSLI -o /dev/null "$URL" 2>/dev/null; then
+    NAME="furca-$TAG-${TARGET%musl}gnu"
+    URL="$RELEASES/download/$TAG/$NAME.tar.gz"
+fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 echo "Downloading $URL"
-curl -fsSL "$URL" | tar xz -C "$TMP"
+# To a file and not into tar: a transfer that broke is asked for again whole.
+curl -fsSL --retry 3 -o "$TMP/release.tar.gz" "$URL"
+tar xzf "$TMP/release.tar.gz" -C "$TMP"
 
 BIN_DIR="${FURCA_INSTALL_DIR:-$HOME/.local/bin}"
 mkdir -p "$BIN_DIR"
-install -m 755 "$TMP/$NAME/furca" "$BIN_DIR/furca"
+# Started once before it takes the place of the one that is there: a program
+# that does not run on this machine changes nothing on it, and nobody is told
+# "Installed" about it. Started where it will live, because some machines run
+# nothing from a temporary directory.
+install -m 755 "$TMP/$NAME/furca" "$BIN_DIR/furca.new"
+if ! "$BIN_DIR/furca.new" --version >/dev/null; then
+    rm -f "$BIN_DIR/furca.new"
+    echo "furca $TAG does not start on this system, so nothing was changed; build it here instead:" >&2
+    echo "  cargo install --locked --git https://github.com/$REPO furca" >&2
+    exit 1
+fi
+mv -f "$BIN_DIR/furca.new" "$BIN_DIR/furca"
 echo "Installed furca $TAG to $BIN_DIR/furca"
 
 # FURCA_NO_PATH: an install into a scratch directory, such as

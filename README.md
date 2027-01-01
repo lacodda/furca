@@ -72,9 +72,19 @@ irm https://raw.githubusercontent.com/lacodda/furca/main/tools/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/lacodda/furca/main/tools/install.sh | sh   # macOS, Linux
 ```
 
+And the window, which says when there is a newer one and puts it in when you press the button:
+
+```powershell
+irm https://raw.githubusercontent.com/lacodda/furca/main/tools/install-window.ps1 | iex   # Windows
+```
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lacodda/furca/main/tools/install-window.sh | sh   # macOS, Linux
+```
+
 ## Status
 
-**v0.23.0**, before 1.0: a command or a key may still change between minor versions. The CLI and the release engine install from the release; the window - history, staging, commits, remotes, merges, rebases, releases - is built from a checkout until its installers are out. See the [CHANGELOG](https://github.com/lacodda/furca/blob/main/CHANGELOG.md).
+**v0.23.0**, before 1.0: a command or a key may still change between minor versions. The command and the window - history, staging, commits, remotes, merges, rebases, releases - both install from the release. See the [CHANGELOG](https://github.com/lacodda/furca/blob/main/CHANGELOG.md).
 
 ## Documentation
 

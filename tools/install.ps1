@@ -4,13 +4,18 @@ $ErrorActionPreference = "Stop"
 
 $repo = "lacodda/furca"
 
+# Where the releases are: GitHub's page of them, unless $env:FURCA_RELEASES
+# names another - a mirror, or the test that serves a release from the machine it
+# runs on.
+$releases = if ($env:FURCA_RELEASES) { $env:FURCA_RELEASES } else { "https://github.com/$repo/releases" }
+
 # The tag comes from the /releases/latest redirect rather than the REST API:
 # unauthenticated API calls are capped at 60 per hour per IP, and an installer
 # that fails because someone else on the same address ran it is no installer.
 # $env:FURCA_VERSION pins a specific release.
 $tag = $env:FURCA_VERSION
 if (-not $tag) {
-    $request = [Net.HttpWebRequest]::Create("https://github.com/$repo/releases/latest")
+    $request = [Net.HttpWebRequest]::Create("$releases/latest")
     $request.AllowAutoRedirect = $false
     $request.UserAgent = "furca-installer"
     try {
@@ -26,7 +31,7 @@ if (-not $tag -or $tag -notmatch '^v\d') {
 }
 
 $name = "furca-$tag-x86_64-pc-windows-msvc"
-$url = "https://github.com/$repo/releases/download/$tag/$name.zip"
+$url = "$releases/download/$tag/$name.zip"
 $dir = if ($env:FURCA_INSTALL_DIR) { $env:FURCA_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\furca" }
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "furca-install-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -34,9 +39,39 @@ New-Item -ItemType Directory -Force $tmp | Out-Null
 $target = Join-Path $dir "furca.exe"
 try {
     Write-Host "Downloading $url"
-    Invoke-WebRequest $url -OutFile (Join-Path $tmp "furca.zip")
-    Expand-Archive (Join-Path $tmp "furca.zip") -DestinationPath $tmp -Force
+    # -UseBasicParsing: Windows PowerShell otherwise wants Internet Explorer's
+    # engine, which Server Core and a fresh machine do not have.
+    Invoke-WebRequest $url -OutFile (Join-Path $tmp "furca.zip") -UseBasicParsing
+    # tar by its full path, not Expand-Archive: Windows PowerShell started from
+    # PowerShell 7 inherits its module path, loads that Archive module, and
+    # Expand-Archive then fails on an overload .NET Framework lacks. Windows has
+    # carried bsdtar, which reads a zip, since 10 1803; a bare `tar` may be some
+    # other one on PATH.
+    & (Join-Path $env:SystemRoot "System32\tar.exe") -xf (Join-Path $tmp "furca.zip") -C $tmp
+    if ($LASTEXITCODE -ne 0) { throw "tar could not unpack furca.zip" }
     New-Item -ItemType Directory -Force $dir | Out-Null
+    # Started once before it takes the place of the one that is there: a program
+    # that does not run on this machine changes nothing on it.
+    $new = Join-Path $dir "furca.new.exe"
+    Copy-Item (Join-Path $tmp "$name\furca.exe") $new -Force
+    $starts = $false
+    try {
+        # Not with `&`: what Windows cannot load, PowerShell hands on to the
+        # shell, which answers with a window and waits for a click.
+        $start = New-Object Diagnostics.ProcessStartInfo $new, "--version"
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $run = [Diagnostics.Process]::Start($start)
+        $run.StandardOutput.ReadToEnd() | Out-Null
+        $run.WaitForExit()
+        $starts = $run.ExitCode -eq 0
+    } catch {
+        Write-Host $_.Exception.Message
+    }
+    if (-not $starts) {
+        Remove-Item $new -Force -ErrorAction SilentlyContinue
+        throw "furca $tag does not start on this system, so nothing was changed; build it here instead: cargo install --locked --git https://github.com/$repo furca"
+    }
     # A running furca.exe cannot be overwritten, but it can be renamed: the
     # old one steps aside, so a furca that installs its own release - the
     # release engine's install step - replaces itself. It is deleted below,
@@ -44,7 +79,7 @@ try {
     if (Test-Path $target) {
         Move-Item $target "$target.old-$([guid]::NewGuid())" -Force
     }
-    Copy-Item (Join-Path $tmp "$name\furca.exe") $target -Force
+    Move-Item $new $target -Force
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

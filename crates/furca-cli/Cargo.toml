@@ -32,6 +32,10 @@ serde_json = "1"
 # Where `release verify --install` installs a release to prove it.
 tempfile = "3"
 
+# The release for Linux is linked statically, so that it starts on any of them.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
 [dev-dependencies]
 # Decodes the PNG payloads embedded in assets/icon.ico for the release-gate
 # pixel probe. Pure Rust, no C toolchain, so it costs nothing on CI.
