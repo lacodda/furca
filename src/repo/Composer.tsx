@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Sparkles, TriangleAlert } from 'lucide-react'
 import { cn } from 'dowel-ui'
@@ -10,13 +10,13 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '@/c
 import { ariaKeyShortcuts } from '@/components/ui/shortcut'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
-import { api, failure } from '@/lib/api'
-import { afterCommit, canDraft, compose, EMPTY, fromParts, grouped, shortId, whyNot, type Draft } from '@/lib/composer'
+import { api } from '@/lib/api'
+import { askForDraft, changeForm, formOf, makeCommit, setAmend, useForm } from '@/lib/commit-form'
+import { canDraft, compose, EMPTY, fromParts, grouped, shortId, whyNot, type Draft } from '@/lib/composer'
 import type { Finding } from '@/lib/generated/Finding'
 import type { MessageCheck } from '@/lib/generated/MessageCheck'
 import type { Warning } from '@/lib/generated/Warning'
 import { bound, KEYS } from '@/lib/keys'
-import { pushTo } from '@/lib/remote'
 import { useHalfway } from '@/lib/repos'
 
 /** How long typing pauses before the message is read and the hook asked. */
@@ -27,10 +27,6 @@ const NO_TYPE = 'none'
 
 /** Files a warning names before it says how many more. */
 const NAMED = 2
-
-/** What each repository's form held, kept while the window is: going to the
- * history to look something up does not lose a message half written. */
-const kept = new Map<string, { draft: Draft; amend: boolean; before: Draft | null; pushed: boolean }>()
 
 /** The message git prepared that each repository's form was last offered,
  * and what the form said once it took it: it is offered once, a person who
@@ -65,23 +61,14 @@ export interface ComposerProps {
  */
 export function Composer({ path, staged, conflicted, warnings, within, subject }: ComposerProps) {
   const { t } = useTranslation()
-  const held = kept.get(path)
-  const [draft, setDraft] = useState<Draft>(held?.draft ?? EMPTY)
-  const [amend, setAmend] = useState(held?.amend ?? false)
-  // The form as it was before an amend filled it, for when the amend is called off.
-  const before = useRef<Draft | null>(held?.before ?? null)
-  const [pushed, setPushed] = useState(held?.pushed ?? false)
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState<string | null>(null)
-  const [made, setMade] = useState<string | null>(null)
+  const { draft, amend, pushed, busy, asking, failed, made } = useForm(path)
   const [check, setCheck] = useState<MessageCheck | null>(null)
   const [kinds, setKinds] = useState<readonly string[]>([])
   const [canAsk, setCanAsk] = useState(false)
-  const [asking, setAsking] = useState(false)
 
-  useEffect(() => {
-    kept.set(path, { draft, amend, before: before.current, pushed })
-  })
+  // Said once: it is not news any more when the form is come back to. One that
+  // ends while the form is away is said then.
+  useEffect(() => () => changeForm(path, { made: null }), [path])
 
   useEffect(() => {
     let current = true
@@ -115,7 +102,7 @@ export function Composer({ path, staged, conflicted, warnings, within, subject }
       offered.delete(path)
       if (was?.message != null) {
         void Promise.resolve().then(() => {
-          if (current) setDraft((now) => (compose(now) === was.message ? EMPTY : now))
+          if (current) changeForm(path, (now) => (compose(now.draft) === was.message ? { draft: EMPTY } : {}))
         })
       }
       return () => {
@@ -127,11 +114,9 @@ export function Composer({ path, staged, conflicted, warnings, within, subject }
       (parts) => {
         if (!current || parts === null) return
         const taken = fromParts(parts)
-        setDraft((now) => {
-          const takes = canDraft(now)
-          offered.set(path, { text: prepared, message: takes ? compose(taken) : null })
-          return takes ? taken : now
-        })
+        const takes = canDraft(formOf(path).draft)
+        offered.set(path, { text: prepared, message: takes ? compose(taken) : null })
+        if (takes) changeForm(path, { draft: taken })
       },
       () => {
         /* nothing to offer: the form stays as it is */
@@ -165,82 +150,13 @@ export function Composer({ path, staged, conflicted, warnings, within, subject }
   }, [path, message, empty])
 
   const change = (part: Partial<Draft>) => {
-    setDraft((now) => ({ ...now, ...part }))
-    setMade(null)
-    setFailed(null)
-  }
-
-  const toggleAmend = (next: boolean) => {
-    setFailed(null)
-    setMade(null)
-    setAmend(next)
-    if (!next) {
-      setPushed(false)
-      setDraft(before.current ?? EMPTY)
-      before.current = null
-      return
-    }
-    before.current = draft
-    api.lastCommit(path).then(
-      (last) => {
-        setDraft(fromParts(last.parts))
-        setPushed(last.pushed)
-      },
-      (cause: unknown) => {
-        setFailed(failure(cause))
-        setAmend(false)
-      },
-    )
+    changeForm(path, (now) => ({ draft: { ...now.draft, ...part }, made: null, failed: null }))
   }
 
   const notYet = whyNot(draft, staged, conflicted, amend, busy)
 
-  /** Makes the commit - and, with `push`, pushes the branch it went on as
-   * the Push button does, once it is made. */
   const commit = (push = false) => {
-    if (notYet !== null) return
-    setBusy(true)
-    setFailed(null)
-    setMade(null)
-    api
-      .commit(path, message, amend)
-      .then(
-        (id) => {
-          setMade(id)
-          // An amend hands the form back as it was: what was being written for
-          // the next commit is still being written.
-          setDraft(amend && before.current !== null ? before.current : afterCommit(draft))
-          before.current = null
-          setAmend(false)
-          setPushed(false)
-          setCheck(null)
-          if (push) void pushTo(path, { to: 'default' })
-        },
-        (cause: unknown) => {
-          setFailed(failure(cause))
-        },
-      )
-      .finally(() => {
-        setBusy(false)
-      })
-  }
-
-  const askClaude = () => {
-    setAsking(true)
-    setFailed(null)
-    api
-      .draftMessage(path)
-      .then(
-        (parts) => {
-          setDraft(fromParts(parts))
-        },
-        (cause: unknown) => {
-          setFailed(failure(cause))
-        },
-      )
-      .finally(() => {
-        setAsking(false)
-      })
+    if (notYet === null) void makeCommit(path, push)
   }
 
   // From anywhere in the working copy, as from the form: what to commit is
@@ -338,7 +254,7 @@ export function Composer({ path, staged, conflicted, warnings, within, subject }
       )}
 
       <div className="flex items-center gap-2">
-        <Checkbox checked={amend} disabled={busy} onCheckedChange={toggleAmend}>
+        <Checkbox checked={amend} disabled={busy} onCheckedChange={(next) => void setAmend(path, next)}>
           {t('composer.amend')}
         </Checkbox>
         {canAsk && (
@@ -349,7 +265,7 @@ export function Composer({ path, staged, conflicted, warnings, within, subject }
             disabled={asking || staged === 0 || !canDraft(draft)}
             disabledReason={asking ? t('composer.asking') : staged === 0 ? t('composer.not.nothing-staged') : !canDraft(draft) ? t('composer.draftOver') : undefined}
             title={t('composer.draftHint')}
-            onClick={askClaude}
+            onClick={() => void askForDraft(path)}
           >
             {asking ? <Spinner size="sm" label={t('composer.asking')} /> : <Sparkles aria-hidden />}
             {t('composer.draft')}
