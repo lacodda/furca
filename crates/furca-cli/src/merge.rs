@@ -11,7 +11,7 @@
 use clap::ValueEnum;
 use furca_core::{
     BlockKind, Conflict, Conflicted, FastForward, Halfway, LineRange, Operation, Pick, Proceed,
-    Resolution, Stepped,
+    Repository, Resolution, Stepped,
 };
 use serde::Serialize;
 
@@ -110,11 +110,20 @@ fn said(common: &Common, stepped: &Stepped, doing: Doing) -> Result<Answer, Stri
 
 /// What `conflicts` read, for `--json`.
 #[derive(Serialize)]
-struct Listed {
+pub(crate) struct Listed {
     /// The operation halfway here, if any.
     halfway: Option<Halfway>,
     /// The paths in conflict, by path.
     conflicts: Vec<Conflicted>,
+}
+
+impl Listed {
+    pub(crate) fn of(repo: &Repository) -> Result<Self, String> {
+        Ok(Self {
+            halfway: repo.halfway().map_err(|e| e.to_string())?,
+            conflicts: repo.conflicts().map_err(|e| e.to_string())?,
+        })
+    }
 }
 
 pub(crate) fn conflicts(common: &Common, path: Option<&str>) -> Result<Answer, String> {
@@ -124,10 +133,7 @@ pub(crate) fn conflicts(common: &Common, path: Option<&str>) -> Result<Answer, S
         emit(common.json, &conflict, conflict_text)?;
         return Ok(Answer::No);
     }
-    let listed = Listed {
-        halfway: repo.halfway().map_err(|e| e.to_string())?,
-        conflicts: repo.conflicts().map_err(|e| e.to_string())?,
-    };
+    let listed = Listed::of(&repo)?;
     emit(common.json, &listed, listed_text)?;
     Ok(if listed.conflicts.is_empty() {
         Answer::Yes

@@ -15,7 +15,7 @@ Everything that invokes it is a thin door:
 
 - **`furca`** — the CLI, printing JSON, built for scripts and assistants.
 - **`furca-desktop`** — the Tauri app, wrapping the same calls as `#[tauri::command]` functions.
-- **An MCP server** — planned, not yet built: the third door, for an assistant to call the engine directly as tools rather than by shelling out to the CLI.
+- **An MCP server** — the third door, for an assistant to call the engine directly as tools rather than by shelling out to the CLI. Built in the CLI as `furca mcp`, and read-only ([ADR 0034](0034-an-assistant-reads-furca-over-mcp.md)).
 
 A door translates between its transport (JSON on stdout, Tauri's IPC, MCP's tool protocol) and `furca-core`'s plain Rust API. It contains no logic of its own beyond that translation.
 

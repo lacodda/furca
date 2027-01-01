@@ -59,7 +59,7 @@ pub struct Target {
 /// it matches; a plain path names the repository it is in, as `-C` does.
 /// A pattern that matches no repository, or a path in none, is an error:
 /// it is a mistake on the command line, not a fact about the line.
-pub fn targets(patterns: &[String]) -> Result<Vec<Target>, String> {
+fn targets(patterns: &[String]) -> Result<Vec<Target>, String> {
     let mut seen = HashSet::new();
     let mut targets = Vec::new();
     for pattern in patterns {
@@ -88,7 +88,7 @@ pub fn targets(patterns: &[String]) -> Result<Vec<Target>, String> {
 }
 
 /// The repositories the owner's record keeps.
-pub fn recorded() -> Result<Vec<Target>, String> {
+fn recorded() -> Result<Vec<Target>, String> {
     let kept = furca_release::Rigger.repositories().map_err(|why| {
         format!("{why}; name the repositories instead, such as `furca line \"DIR/*\"`")
     })?;
@@ -101,9 +101,20 @@ pub fn recorded() -> Result<Vec<Target>, String> {
         .collect())
 }
 
+/// The line of `patterns`, or of the repositories the record keeps when nobody
+/// named any.
+pub fn asked(patterns: &[String]) -> Result<Line, String> {
+    let (source, targets) = if patterns.is_empty() {
+        (Source::Record, recorded()?)
+    } else {
+        (Source::Paths, targets(patterns)?)
+    };
+    Ok(read(source, targets))
+}
+
 /// Reads every target, several at a time: a line of twenty repositories
 /// costs about as much as its slowest one.
-pub fn read(source: Source, targets: Vec<Target>) -> Line {
+fn read(source: Source, targets: Vec<Target>) -> Line {
     let workers = std::thread::available_parallelism()
         .map_or(4, std::num::NonZero::get)
         .min(targets.len());

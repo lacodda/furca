@@ -11,6 +11,7 @@
 
 mod checks;
 mod line;
+mod mcp;
 mod merge;
 mod reach;
 mod rebase;
@@ -363,6 +364,8 @@ enum Command {
         #[arg(long)]
         rerun: bool,
     },
+    /// Serve what furca reads to a coding assistant, over MCP on standard input and output.
+    Mcp,
     /// Show where every repository of the line stands: uncommitted, unpushed, unreleased.
     Line {
         /// Repositories to read: paths inside them, or patterns such as "DIR/*". Defaults to every repository the rigger record keeps.
@@ -696,10 +699,7 @@ fn run(command: Command) -> Result<Answer, String> {
             revision,
             file,
         } => {
-            let blame = open(&common.repo)?
-                .blame(&revision, &file)
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| format!("{revision} has no file {file}"))?;
+            let blame = blamed(&common.repo, &revision, &file)?;
             emit(common.json, &blame, show::blame_text)
         }
         Command::Show { common, revision } => {
@@ -716,35 +716,28 @@ fn run(command: Command) -> Result<Answer, String> {
             paths,
             context,
         } => {
-            let repo = open(&common.repo)?;
-            let chosen = if staged || unstaged {
-                working_files(&repo, staged)?
-            } else {
-                repo.changes(&revision).map_err(|e| e.to_string())?.files
-            };
-            let of = if staged {
-                "the index"
+            let side = if staged {
+                Side::Staged
             } else if unstaged {
-                "the working tree"
+                Side::Unstaged
             } else {
-                revision.as_str()
+                Side::Commit(&revision)
             };
-            let patches = patches(&repo, of, &chosen, &paths, context)?;
+            let patches = changed(&common.repo, side, &paths, context)?;
             emit(common.json, patches.as_slice(), show::patches_text)
         }
         Command::Line { paths, json } => {
-            let (source, targets) = if paths.is_empty() {
-                (line::Source::Record, line::recorded()?)
-            } else {
-                (line::Source::Paths, line::targets(&paths)?)
-            };
-            let line = line::read(source, targets);
+            let line = line::asked(&paths)?;
             emit(json, &line, line::text)?;
             Ok(if line.settled {
                 Answer::Yes
             } else {
                 Answer::No
             })
+        }
+        Command::Mcp => {
+            mcp::serve().map_err(|e| e.to_string())?;
+            Ok(Answer::Yes)
         }
         Command::Doctor { common } => {
             let copy = show::working_copy(&open(&common.repo)?)?;
@@ -959,6 +952,49 @@ fn run(command: Command) -> Result<Answer, String> {
     }
 }
 
+/// The next release of the repository at `path`, and what stands in its way.
+fn next_release(path: &Path) -> Result<Plan, String> {
+    Release::open(path)
+        .and_then(|release| {
+            release.plan(&Sources {
+                registries: Some(&furca_release::Http::default()),
+                record: Some(&furca_release::Rigger),
+                now: std::time::SystemTime::now(),
+            })
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// A file of `revision` with the commit of each of its lines.
+fn blamed(path: &Path, revision: &str, file: &str) -> Result<furca_core::Blame, String> {
+    open(path)?
+        .blame(revision, file)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{revision} has no file {file}"))
+}
+
+/// What a diff is of.
+#[derive(Clone, Copy)]
+enum Side<'a> {
+    Commit(&'a str),
+    Staged,
+    Unstaged,
+}
+
+/// The patches of one side of the repository at `path`, all or of `paths`.
+fn changed(path: &Path, side: Side, paths: &[String], context: u32) -> Result<Vec<Patch>, String> {
+    let repo = open(path)?;
+    let (of, files) = match side {
+        Side::Commit(revision) => (
+            revision,
+            repo.changes(revision).map_err(|e| e.to_string())?.files,
+        ),
+        Side::Staged => ("the index", working_files(&repo, true)?),
+        Side::Unstaged => ("the working tree", working_files(&repo, false)?),
+    };
+    patches(&repo, of, &files, paths, context)
+}
+
 fn open(path: &Path) -> Result<Repository, String> {
     Repository::open(path).map_err(|e| e.to_string())
 }
@@ -973,7 +1009,6 @@ fn message_text(file: Option<&Path>) -> Result<String, String> {
     }
 }
 
-/// The forge behind a remote's address, asked over HTTPS.
 /// A progress line on standard error: standard output carries the answer.
 fn say(step: &str, line: &str) {
     let mut err = std::io::stderr().lock();

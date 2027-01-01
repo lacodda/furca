@@ -1,6 +1,8 @@
 //! `checks`: the CI runs on a commit, why one failed, and starting one again -
 //! and the waiting for them that `push --wait-ci` shares.
 
+use std::path::Path;
+
 use furca_core::Repository;
 use furca_release::hosting::{
     Forge, Job, Run, State, WORKFLOWS, Waited, Watch, failures, lacked_machines, replaced, silent,
@@ -69,7 +71,7 @@ fn well(quiet: &[Quiet]) -> bool {
 
 /// What `checks` read, for `--json`.
 #[derive(Serialize)]
-struct Checks {
+pub(crate) struct Checks {
     commit: String,
     runs: Vec<Checked>,
     /// The workflows with no run on the commit.
@@ -297,7 +299,25 @@ pub(crate) fn checks(
     waiting: bool,
     rerun: bool,
 ) -> Result<Answer, String> {
-    let repo = open(&common.repo)?;
+    let (checks, restarted) = look(&common.repo, revision, waiting, rerun)?;
+    emit(common.json, &checks, checks_text)?;
+    // Asked only to start them again, it did.
+    Ok(if checks.green || (!waiting && restarted) {
+        Answer::Yes
+    } else {
+        Answer::No
+    })
+}
+
+/// What CI says of `revision` in the repository at `path`, and whether a run was
+/// started again.
+pub(crate) fn look(
+    path: &Path,
+    revision: &str,
+    waiting: bool,
+    rerun: bool,
+) -> Result<(Checks, bool), String> {
+    let repo = open(path)?;
     let commit = repo.commit(revision).map_err(|e| e.to_string())?.id;
     let (remote, url) = remote_of(&repo)?;
     let forge = forge(&url, provider_of(&repo)).ok_or_else(|| not_a_forge(&remote, &url))?;
@@ -345,13 +365,7 @@ pub(crate) fn checks(
         silent,
         green,
     };
-    emit(common.json, &checks, checks_text)?;
-    // Asked only to start them again, it did.
-    Ok(if green || (!waiting && !restarted.is_empty()) {
-        Answer::Yes
-    } else {
-        Answer::No
-    })
+    Ok((checks, !restarted.is_empty()))
 }
 
 /// The runs in columns, then the workflows with none on the commit, and under

@@ -10,7 +10,7 @@ through the system `git` CLI. See
 for why the split falls where it does.
 
 The same engine is exposed through three doors — the desktop app, the `furca`
-CLI, and eventually an MCP server — each a thin wrapper with no logic of its
+CLI, and the [MCP server](/furca/reference/mcp/) — each a thin wrapper with no logic of its
 own. See
 [ADR 0002](https://github.com/lacodda/furca/blob/main/docs/adr/0002-one-core-three-doors.md).
 
