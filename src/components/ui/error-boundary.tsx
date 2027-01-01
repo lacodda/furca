@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { Button } from './button'
 import { EmptyState } from './empty-state'
+import { ScrollArea } from './scroll-area'
 
 /*
  * The screen that appears instead of a crash.
@@ -105,9 +106,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, State> {
               <summary className="cursor-pointer text-xs text-faint">{labels.details}</summary>
               {/* Selectable and monospaced, because its job is to be copied
                 * into a bug report verbatim. */}
-              <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-softer p-3 font-mono text-xs text-dim">
-                {error.message}
-              </pre>
+              <ScrollArea label={labels.details} className="mt-2 max-h-40 rounded-md bg-softer">
+                <pre className="p-3 font-mono text-xs text-dim">{error.message}</pre>
+              </ScrollArea>
             </details>
             <Button variant="primary" onClick={this.reset}>
               {labels.retry}
