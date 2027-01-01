@@ -39,7 +39,8 @@ curl -fsSL https://raw.githubusercontent.com/lacodda/furca/main/tools/install-wi
 
 It needs no administrator: on Windows the window goes to `%LOCALAPPDATA%\Furca`
 and into the Start menu, on macOS to `~/Applications`, and on Linux it is an
-AppImage in `~/.local/share/furca`, in the menu of applications. The line puts in
+AppImage in `~/.local/share/furca`, in the menu of applications, for a system with
+glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36. The line puts in
 the window alone; the `furca` command has [a line of its own](/furca/getting-started/).
 
 The builds carry no publisher's certificate. What the line brings is not stopped
