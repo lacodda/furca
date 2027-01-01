@@ -25,13 +25,17 @@ import { lazyModule } from './lazy'
 
 /** The drawing of a change, fetched with CodeMirror when the first diff is
  * opened; `preloadDiff` fetches it sooner, once the first frame is out of the
- * way. */
+ * way, and is over when it is here - or is not: the first change drawn asks
+ * again, and says what went wrong. */
 const codeDiff = lazyModule(() => import('./CodeDiff'))
 const loadCodeDiff = codeDiff.load
 const useCodeDiff = codeDiff.useModule
 
-export function preloadDiff(): void {
-  void loadCodeDiff()
+export function preloadDiff(): Promise<void> {
+  return loadCodeDiff().then(
+    () => undefined,
+    () => undefined,
+  )
 }
 
 /** Loads the drawing and the language of the file at `path`. */

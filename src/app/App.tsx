@@ -217,6 +217,11 @@ function Shell({ initial }: { initial: WindowState }) {
   // must not compete with it - ask the record for the line, let the
   // background work start, and read the tabs behind the one in front.
   //
+  // The code a change is drawn with goes before all of it. A window opened on
+  // a commit draws its first change at once, and a dozen messages sent first
+  // kept that code waiting behind them, for a quarter of the time the change
+  // took on a Mac.
+  //
   // A frame callback runs before the paint and a task queued from it after,
   // so the task is the first moment the frame is on the screen. Cancelled,
   // not guarded: StrictMode mounts twice, and a "once" flag set by the first
@@ -226,11 +231,12 @@ function Shell({ initial }: { initial: WindowState }) {
     const frame = requestAnimationFrame(() => {
       task = setTimeout(() => {
         measured('first-frame')
-        firstFrameOut()
-        preloadDiff()
-        api.line().then(setLine, () => setLine(null))
-        for (const tab of initial.tabs) void api.maintain(tab.path)
-        void readAll(initial.tabs.map((tab) => tab.path)).then(() => measured('settled'))
+        void preloadDiff().then(() => {
+          firstFrameOut()
+          api.line().then(setLine, () => setLine(null))
+          for (const tab of initial.tabs) void api.maintain(tab.path)
+          void readAll(initial.tabs.map((tab) => tab.path)).then(() => measured('settled'))
+        })
       }, 0)
     })
     return () => {
