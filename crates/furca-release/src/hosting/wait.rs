@@ -354,6 +354,9 @@ pub(super) mod tests {
         fn page_url(&self, _tag: &str) -> String {
             String::new()
         }
+        fn asset_url(&self, _tag: &str, _name: &str) -> String {
+            String::new()
+        }
         fn pace(&self) -> Pace {
             Pace {
                 every: Duration::from_secs(10),

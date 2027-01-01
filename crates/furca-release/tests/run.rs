@@ -12,9 +12,9 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use furca_release::hosting::{Forge, Job, Pace, Page, Run, State};
 use furca_release::{
-    CHANNELS, CHECKPOINT, Listed, Local, Machine, Occasion, Output, Provider, Reading, Record,
-    Registries, Registry, Release, Report, Runner, Shipped, Sources, StepStatus, TARGET, Told,
-    Unanswered, Web,
+    CHANNELS, CHECKPOINT, FEED, Listed, Local, Machine, Occasion, Output, Provider, Reading,
+    Record, Registries, Registry, Release, Report, Runner, Shipped, Shops, Sources, Status,
+    StepStatus, TARGET, Told, Unanswered, Web,
 };
 use semver::Version;
 
@@ -672,6 +672,10 @@ impl Forge for FakeForge {
 
     fn page_url(&self, tag: &str) -> String {
         format!("https://forge.example/releases/{tag}")
+    }
+
+    fn asset_url(&self, tag: &str, name: &str) -> String {
+        format!("https://forge.example/download/{tag}/{name}")
     }
 
     fn pace(&self) -> Pace {
@@ -1964,6 +1968,152 @@ fn the_list_of_channels_follows_what_is_out() {
     assert_eq!(list["channels"]["alpha"]["tag"], "v1.0.0-alpha.1");
     let (report, _) = go(&pair, &world, Mode::Resume);
     assert!(report.released, "{report:#?}");
+}
+
+/// The bundle the fixtures in `tests/updates` are signed over, each by a key
+/// made for them and thrown away.
+const BUNDLE: &[u8] = b"a bundle\n";
+const PUBKEY: &str = include_str!("updates/key.pub");
+const SIGNED: &str = include_str!("updates/signed.sig");
+
+impl Pair {
+    /// An installed product updates itself from the releases, held to `key`.
+    fn with_updates(&self, key: &str) {
+        let toml = self.read("release.toml").replace(
+            ".sha256\"]",
+            ".sha256\", \"demo_{version}_x64-setup.exe\", \"demo_{version}_aarch64.app.tar.gz\", \"latest.json\"]\n\n\
+             [updates]\nconfig = \"tauri.conf.json\"\n\n\
+             [updates.bundles]\nwindows-x86_64 = \"demo_{version}_x64-setup.exe\"\n\
+             darwin-aarch64 = \"demo_{version}_aarch64.app.tar.gz\"",
+        );
+        assert!(toml.contains("[updates]"));
+        self.write("release.toml", &toml);
+        let config = serde_json::json!({ "plugins": { "updater": { "pubkey": key.trim() } } });
+        self.write("tauri.conf.json", &config.to_string());
+    }
+
+    /// What `tag` says to an installed product, from bundles that are all
+    /// signed with `signature`.
+    fn feed(&self, tag: &str, signature: Option<&str>) -> Result<furca_release::Feed, String> {
+        let bundles = tempfile::tempdir().expect("a directory");
+        let version = tag.trim_start_matches('v');
+        for name in [
+            format!("demo_{version}_x64-setup.exe"),
+            format!("demo_{version}_aarch64.app.tar.gz"),
+        ] {
+            // An early build is not made for macOS.
+            if version.contains('-') && name.ends_with(".gz") {
+                continue;
+            }
+            std::fs::write(bundles.path().join(&name), BUNDLE).expect("it writes");
+            if let Some(signature) = signature {
+                std::fs::write(bundles.path().join(format!("{name}.sig")), signature)
+                    .expect("it writes");
+            }
+        }
+        Release::open(self.work())
+            .expect("release.toml reads")
+            .feed(&FakeForge(World::new(self)), tag, bundles.path())
+            .map_err(|error| error.to_string())
+    }
+}
+
+#[test]
+fn an_installed_product_is_told_only_of_bundles_it_will_take() {
+    let pair = Pair::new(PASS);
+    pair.with_updates(PUBKEY);
+
+    let feed = pair.feed("v0.2.0", Some(SIGNED)).expect("it is told");
+    assert_eq!(
+        feed.line(),
+        "0.2.0 for darwin-aarch64, windows-x86_64, signed"
+    );
+    assert_eq!(feed.notes, "## [0.2.0]\n\n- First");
+    let windows = &feed.platforms["windows-x86_64"];
+    assert_eq!(windows.signature, SIGNED.trim());
+    assert_eq!(
+        windows.url,
+        "https://forge.example/download/v0.2.0/demo_0.2.0_x64-setup.exe"
+    );
+
+    let refused = |tag: &str, signature: Option<&str>| {
+        pair.feed(tag, signature).expect_err("nobody could take it")
+    };
+    // Every bundle is named, not the first alone.
+    let said = refused("v0.2.0", None);
+    assert_eq!(said.matches("has no signature").count(), 2, "{said}");
+    let said = refused("v0.2.0", Some(include_str!("updates/stranger.sig")));
+    assert!(said.contains("is not signed with the key"), "{said}");
+    let said = refused("v0.2.0", Some(include_str!("updates/unversioned.sig")));
+    assert!(said.contains("is signed for no version"), "{said}");
+    let said = refused("v0.2.0", Some("bm90IG9uZQ=="));
+    assert!(said.contains("cannot be read"), "{said}");
+    // An installer of an older version is truly signed, and not for this one.
+    pair.write(
+        "CHANGELOG.md",
+        "# Changelog\n\n## [0.3.0-alpha.1]\n\n- Early\n\n## [0.2.0]\n\n- First\n",
+    );
+    let said = refused("v0.3.0-alpha.1", Some(SIGNED));
+    assert!(said.contains("x64-setup.exe is signed for 0.2.0"), "{said}");
+    assert!(!said.contains("aarch64"), "{said}");
+    let said = refused("v0.4.0", Some(SIGNED));
+    assert!(
+        said.contains("CHANGELOG.md has no section for 0.4.0"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_product_with_no_key_is_told_of_a_release_it_cannot_take_by_itself() {
+    let pair = Pair::new(PASS);
+    pair.with_updates("");
+    let feed = pair.feed("v0.2.0", None).expect("it is told");
+    assert!(!feed.signed());
+    assert_eq!(feed.platforms.len(), 2);
+    pair.with_updates("no key at all");
+    let said = pair.feed("v0.2.0", None).expect_err("that is no key");
+    assert!(said.contains("tauri.conf.json has a"), "{said}");
+}
+
+/// What the page tells an installed product is a shop window like any other.
+#[test]
+fn a_release_an_installed_product_is_not_led_to_is_not_finished() {
+    let pair = Pair::new(PASS);
+    pair.with_updates("");
+    let feed = pair.feed("v0.2.0", None).expect("it is told").text();
+    let world = World::new(&pair);
+    let check = |feed: &str| {
+        *world.extra_asset.borrow_mut() = Some((FEED.to_owned(), feed.as_bytes().to_vec()));
+        let verified = with_runner(&pair, &world, |release, runner| {
+            let forge = FakeForge(world.clone());
+            release.verify(
+                "v0.2.0",
+                &Shops {
+                    registries: runner.registries,
+                    web: runner.web,
+                    forge: &forge,
+                },
+            )
+        })
+        .expect("it answers")
+        .0;
+        verified
+            .checks
+            .into_iter()
+            .find(|check| check.name == "updates")
+            .expect("it is checked")
+    };
+    assert_eq!(check(&feed).status, Status::Pass);
+    // The feed of the release before, left on the page.
+    let old = check(&feed.replace("0.2.0", "0.1.0"));
+    assert_eq!(old.status, Status::Fail, "{old:?}");
+    assert!(old.details[0].contains("it says 0.1.0"), "{old:?}");
+    let short = check(&feed.replace("darwin-aarch64", "darwin-x86_64"));
+    assert_eq!(short.details, ["nothing for darwin-aarch64"]);
+    assert_eq!(check("<html>").status, Status::Fail);
+    // The key came after the release: no fault of it, and worth a word.
+    pair.with_updates(PUBKEY);
+    assert_eq!(check(&feed).status, Status::Warn);
 }
 
 fn due(pair: &Pair, event: Option<&str>, branch: Option<&str>) -> furca_release::Due {

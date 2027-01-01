@@ -31,6 +31,8 @@ pub struct Config {
     pub package: Vec<Package>,
     /// The files the tag's release page carries.
     pub page: Option<PageAssets>,
+    /// How an installed product learns of a release and takes it.
+    pub updates: Option<Updates>,
     /// What happens after the publish: the install, the deploy.
     #[serde(default)]
     pub post: Post,
@@ -62,6 +64,72 @@ impl PageAssets {
     /// Whether the page of a stable release carries the list of channels.
     pub fn lists_channels(&self) -> bool {
         self.assets.iter().any(|a| a == crate::channels::CHANNELS)
+    }
+}
+
+/// What an installed product is updated with: `latest.json`, on the page of every
+/// release, says where the bundle for its system is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Updates {
+    /// The Tauri configuration the product is built with, whose
+    /// `plugins.updater.pubkey` the signature of every bundle is held to. While
+    /// that is empty the product can check none, and `latest.json` goes out
+    /// unsigned.
+    pub config: String,
+    /// The file that updates each system, by the updater's name for it
+    /// (`windows-x86_64`). It is written as `[page] assets` writes it, and has
+    /// to be one of them.
+    pub bundles: BTreeMap<String, String>,
+}
+
+impl Updates {
+    /// The file of each system for one release. An early build is not made for
+    /// macOS, as its page is not held to those files either.
+    pub fn names(&self, tag: &str, version: &semver::Version) -> Vec<(String, String)> {
+        let early = crate::version::is_early(version);
+        self.bundles
+            .iter()
+            .filter(|(_, file)| !early || !for_macos(file))
+            .map(|(system, file)| (system.clone(), filled(file, tag, version)))
+            .collect()
+    }
+
+    fn problems(&self, root: &Path, page: Option<&PageAssets>) -> Vec<String> {
+        let mut problems = Vec::new();
+        if !root.join(&self.config).is_file() {
+            problems.push(format!(
+                "the `updates.config` `{}` does not exist",
+                self.config
+            ));
+        }
+        if self.bundles.is_empty() {
+            problems.push("`updates.bundles` names no file".to_owned());
+        }
+        let on_page = |file: &str| page.is_some_and(|page| page.assets.iter().any(|a| a == file));
+        for (system, file) in &self.bundles {
+            let known = system.split_once('-').is_some_and(|(os, arch)| {
+                matches!(os, "windows" | "linux" | "darwin")
+                    && matches!(arch, "x86_64" | "aarch64" | "i686" | "armv7" | "riscv64")
+            });
+            if !known {
+                problems.push(format!(
+                    "`updates.bundles` has `{system}`, which is not a system such as `windows-x86_64`"
+                ));
+            }
+            if !on_page(file) {
+                problems.push(format!(
+                    "`updates.bundles` names `{file}` for {system}, which is not one of `page.assets`"
+                ));
+            }
+        }
+        if !on_page(crate::feed::FEED) {
+            problems.push(format!(
+                "`page.assets` does not list `{}`, which tells an installed product of the release",
+                crate::feed::FEED
+            ));
+        }
+        problems
     }
 }
 
@@ -382,6 +450,9 @@ impl Config {
                 }
             }
         }
+        if let Some(updates) = &self.updates {
+            problems.extend(updates.problems(root, self.page.as_ref()));
+        }
         if let Some(install) = &self.post.install {
             for installer in self.installers() {
                 if !root.join(installer).is_file() {
@@ -548,5 +619,34 @@ mod tests {
         ] {
             assert_eq!(system_of(asset), system, "{asset}");
         }
+    }
+
+    #[test]
+    fn what_a_product_is_updated_with_is_on_the_page() {
+        let root = tempfile::tempdir().expect("a directory");
+        let updates = |bundles: &[(&str, &str)]| super::Updates {
+            config: "tauri.conf.json".to_owned(),
+            bundles: bundles
+                .iter()
+                .map(|(system, file)| ((*system).to_owned(), (*file).to_owned()))
+                .collect(),
+        };
+        let page = |assets: &[&str]| PageAssets {
+            assets: assets.iter().map(|a| (*a).to_owned()).collect(),
+        };
+        let said =
+            updates(&[("win64", "app.exe")]).problems(root.path(), Some(&page(&["app.zip"])));
+        assert_eq!(said.len(), 4, "{said:#?}");
+        assert!(said[0].contains("`tauri.conf.json` does not exist"));
+        assert!(said[1].contains("`win64`, which is not a system"));
+        assert!(said[2].contains("names `app.exe` for win64"));
+        assert!(said[3].contains("does not list `latest.json`"));
+
+        std::fs::write(root.path().join("tauri.conf.json"), "{}").expect("it writes");
+        let good = updates(&[("windows-x86_64", "app.exe")]);
+        let listed = page(&["app.exe", "latest.json"]);
+        assert!(good.problems(root.path(), Some(&listed)).is_empty());
+        assert_eq!(updates(&[]).problems(root.path(), Some(&listed)).len(), 1);
+        assert_eq!(good.problems(root.path(), None).len(), 2);
     }
 }

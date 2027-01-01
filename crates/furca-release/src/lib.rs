@@ -33,6 +33,7 @@ mod commits;
 mod config;
 mod due;
 mod error;
+mod feed;
 pub mod hosting;
 mod install;
 mod locks;
@@ -53,10 +54,12 @@ pub use bump::Touched;
 pub use channels::{CHANNELS, Channels, Listed, Offer, Offers, PutOut};
 pub use commits::{Change, Tally};
 pub use config::{
-    Ci, Config, Deploy, FILE, Gate, Install, Package, PageAssets, Post, Project, Provider, Registry,
+    Ci, Config, Deploy, FILE, Gate, Install, Package, PageAssets, Post, Project, Provider,
+    Registry, Updates,
 };
 pub use due::{Due, Occasion};
 pub use error::Error;
+pub use feed::{Bundle, FEED, Feed};
 pub use install::{INSTALLERS, Local, Machine, Output, TARGET};
 pub use manifest::Field;
 pub use patience::{Passing, Patience, Patient, Unanswered};

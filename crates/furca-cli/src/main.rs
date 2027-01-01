@@ -613,6 +613,16 @@ enum ReleaseCommand {
         #[arg(long)]
         publish: bool,
     },
+    /// Say what a release tells an installed product, once its bundles are signed: `latest.json`.
+    Feed {
+        #[command(flatten)]
+        common: Common,
+        /// The release whose page it goes on.
+        tag: String,
+        /// The directory with the bundles and their signatures, `<file>.sig`.
+        #[arg(long, value_name = "DIR")]
+        bundles: PathBuf,
+    },
 }
 
 #[derive(Args)]
@@ -932,16 +942,17 @@ fn run(command: Command) -> Result<Answer, String> {
                 },
         } => release_channels(&common, with.as_deref(), publish),
         Command::Release {
+            command:
+                ReleaseCommand::Feed {
+                    common,
+                    tag,
+                    bundles,
+                },
+        } => release_feed(&common, &tag, &bundles),
+        Command::Release {
             command: ReleaseCommand::Plan { common },
         } => {
-            let release = Release::open(&common.repo).map_err(|e| e.to_string())?;
-            let plan = release
-                .plan(&Sources {
-                    registries: Some(&furca_release::Http::default()),
-                    record: Some(&furca_release::Rigger),
-                    now: std::time::SystemTime::now(),
-                })
-                .map_err(|e| e.to_string())?;
+            let plan = next_release(&common.repo)?;
             emit(common.json, &plan, plan_text)?;
             Ok(if plan.ready { Answer::Yes } else { Answer::No })
         }
@@ -1098,6 +1109,32 @@ fn due_outputs(due: &Due) -> String {
         "due={}\nversion={}\ntag={}\nearly={}\n",
         due.due, due.version, due.tag, due.early
     )
+}
+
+/// Makes the file an installed product reads. It is refused, and not written
+/// short, when a bundle is missing or is not one the product will take.
+fn release_feed(common: &Common, tag: &str, bundles: &Path) -> Result<Answer, String> {
+    let release = Release::open(&common.repo).map_err(|e| e.to_string())?;
+    let (remote, url) = remote_of(release.repository())?;
+    let forge = forge(&url, Some(release.config().ci.provider))
+        .ok_or_else(|| not_a_forge(&remote, &url))?;
+    let feed = match release.feed(forge.as_ref(), tag, bundles) {
+        Ok(feed) => feed,
+        Err(furca_release::Error::Feed(problems)) => {
+            for problem in problems {
+                eprintln!("furca: {problem}");
+            }
+            return Ok(Answer::No);
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    // `--json` is the file itself, byte for byte what a release carries.
+    if common.json {
+        print!("{}", feed.text());
+    } else {
+        println!("{} {}", release.config().project.name, feed.line());
+    }
+    Ok(Answer::Yes)
 }
 
 fn release_channels(common: &Common, with: Option<&str>, publish: bool) -> Result<Answer, String> {

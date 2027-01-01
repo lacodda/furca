@@ -39,7 +39,8 @@ pub struct Verified {
     pub project: String,
     pub tag: String,
     pub version: Version,
-    /// `page`, `registries`, `links`, and `channels` where the page carries
+    /// `page`, `registries`, `links`, `updates` where release.toml says what an
+    /// installed product is updated with, and `channels` where the page carries
     /// the list of them; with an install check, also `installer`, `found`,
     /// `version`, `build` and `aliases`.
     pub checks: Vec<Check>,
@@ -71,6 +72,7 @@ impl Release {
             self.registries_held(&version, shops.registries),
             self.links_check(shops.web)?,
         ];
+        checks.extend(self.feed_check(tag, &version, shops.forge));
         checks.extend(self.channels_check(shops.forge));
         Ok(Verified {
             project: self.config.project.name.clone(),

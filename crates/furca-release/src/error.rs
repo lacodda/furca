@@ -33,6 +33,9 @@ pub enum Error {
     },
     #[error("could not write the changelog section: {0}")]
     Changelog(String),
+    /// An installed product could not take the release as it was to be told of it.
+    #[error("no installed product could be told of this release: {}", .0.join("; "))]
+    Feed(Vec<String>),
     /// A file the bump was to rewrite no longer holds what the plan saw.
     #[error("the bump left `{path}` alone: it {why}")]
     Bump { path: String, why: String },

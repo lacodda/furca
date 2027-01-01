@@ -11,6 +11,7 @@ furca release abandon [-C PATH] [--json]
 furca release verify [TAG] [--install] [-C PATH] [--json]
 furca release due [-C PATH] [--json]
 furca release channels [--with TAG | --publish] [-C PATH] [--json]
+furca release feed TAG --bundles DIR [-C PATH] [--json]
 ```
 
 `plan` reads `release.toml` at the root of the repository and says what the
@@ -25,10 +26,12 @@ its commit, and `abandon` gives up one that cannot be carried on. See [Run](#run
 `verify` checks the shop windows of a release that went out - its page and
 files, the registries, the links - for any tag. See [Verify](#verify).
 
-`due` tells a workflow whether its commit is a release to put out, and
-`channels` which version each update channel offers. See
-[A CI that releases in one pass](#a-ci-that-releases-in-one-pass) and
-[Update channels](#update-channels).
+`due` tells a workflow whether its commit is a release to put out, `channels`
+which version each update channel offers, and `feed` what an installed product is
+told of a release. See
+[A CI that releases in one pass](#a-ci-that-releases-in-one-pass),
+[Update channels](#update-channels) and
+[What an installed product reads](#what-an-installed-product-reads).
 
 ```console
 $ furca release plan
@@ -543,6 +546,7 @@ defaults to the newest release tag. Nothing is changed.
 | `registries` | A package's registry does not hold the version. One that never saw the package says how the first publish goes by hand. |
 | `links` | A homepage, documentation or repository link a manifest shows does not answer with a success after its redirects. No links at all is a warning. |
 | `channels` | Only with `channels.json` in `[page] assets`: the list on the latest stable release does not say what is out. |
+| `updates` | Only with `[updates]`: `latest.json` is not on the page or cannot be read, says another version, leaves out a system it should name, or leads to another release's file. |
 
 `--install` also installs the release into a temporary directory with the
 repository's installer - `{APP}_INSTALL_DIR` set to it, `{APP}_NO_PATH=1` so
@@ -600,6 +604,65 @@ page is still a draft, for a workflow that puts the list on it together with
 the other files:
 `furca release channels --with "$TAG" --json > channels.json`. Files are put on
 a page of GitHub; on Forgejo the list is printed, and put there by hand.
+
+## What an installed product reads
+
+A window that updates itself needs more than a number: what the new version
+brings, where the bundle for its system is, and the signature that proves it.
+That is `latest.json`, on the page of every release, in the shape
+[Tauri's updater](https://v2.tauri.app/plugin/updater/) reads.
+
+`release.toml` says which file updates which system, and where the product keeps
+the key it holds them to:
+
+```toml
+[updates]
+config = "src-tauri/tauri.conf.json"
+
+[updates.bundles]
+windows-x86_64 = "app_{version}_x64-setup.exe"
+linux-x86_64 = "app_{version}_amd64.AppImage"
+darwin-aarch64 = "app_{version}_aarch64.app.tar.gz"
+```
+
+The workflow that built the bundles signs them, for the version they are, and has
+`furca` write the file:
+
+```sh
+for bundle in bundles/*; do
+  pnpm tauri signer sign --app-version "$VERSION" "$bundle"
+done
+furca release feed "$TAG" --bundles bundles --json > latest.json
+```
+
+```console
+$ furca release feed v1.9.0 --bundles bundles
+app 1.9.0 for darwin-aarch64, linux-x86_64, windows-x86_64, signed
+```
+
+It is refused, every problem at once, unless each bundle is in the directory with
+its signature beside it (`<file>.sig`), made with the key in
+`plugins.updater.pubkey`, over these very bytes, for this very version. That is
+what the product will ask of it, so it is asked before anybody has the release:
+
+```console
+$ furca release feed v1.9.0 --bundles bundles
+furca: app_1.9.0_amd64.AppImage is signed for 1.8.0
+furca: app_1.9.0_x64-setup.exe has no signature
+```
+
+- **The notes** are the newest thirty versions of the changelog, beginning with
+  this one, so that a product can show every version somebody missed. The groups
+  that say how it is made - tests, documentation, refactoring, CI - are left out.
+- **A product without a key yet** gets a file without signatures. It learns that
+  a version is out, and cannot take it by itself.
+- **An early build** is not made for macOS, and its file says nothing of it.
+
+`verify` reads the file back from the page: it has to say this version and lead
+to its bundles. A window that reads both files, with the channels and the
+refusals, is what the crate
+[`lacodda-update`](https://docs.rs/lacodda-update) is for
+([ADR 0033](https://github.com/lacodda/furca/blob/main/docs/adr/0033-one-updater-for-the-line-s-windows.md)).
 
 ## release.toml
 
@@ -670,6 +733,8 @@ reported at once; an unknown key is a problem, not something to ignore.
 | `package[].manifest` | The manifest that describes the package. |
 | `package[].wraps` | The package of another registry this one ships the binary of - an npm wrapper around a crate's CLI, which may share its name. The two must describe the product the same way. |
 | `page.assets` | The files the tag's release page has to carry, `{tag}` and `{version}` filled in. `verify` checks the page has them; `installers` checks every target an installer asks for is among them. |
+| `updates.config` | The Tauri configuration the product is built with: `plugins.updater.pubkey` in it is the key every bundle is held to. An empty one sends `latest.json` out unsigned. |
+| `updates.bundles` | The file that updates each system, by the updater's name for it: `windows-x86_64`, `linux-x86_64`, `darwin-aarch64`. Each has to be one of `page.assets`, and so has `latest.json`. |
 | `post.install` | Install the release for the owner after the publish with `tools/install.ps1` and `tools/install.sh`, and prove it. The one for each system `page.assets` has files for must exist: a product for Windows alone needs no `install.sh`. |
 | `post.install.bin` | The program the installers put on the `PATH`; the project's name when left out. Upper-cased, it prefixes the installers' variables: `FURCA_VERSION`. |
 | `post.install.aliases` | Other names the installers make for it, such as `tn` for `turnout`; each must be the same build. |
@@ -752,7 +817,7 @@ Lists are shortened here to one entry each.
 the report says where and why. `verify`: `0` when every check passes, `1`
 when one fails. `due`: `0` whatever it answers, since most commits are no
 release. `channels`: `0`, or `1` when there is no stable release to
-`--publish` it on. Every one of them: `2` when there is no answer at all - no
+`--publish` it on. `feed`: `0`, or `1` when a product would not take the release. Every one of them: `2` when there is no answer at all - no
 `release.toml`, a problem in it, no repository, no forge behind the remote,
 or a forge or registry that could not be asked.
 

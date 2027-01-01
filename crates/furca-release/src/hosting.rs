@@ -195,6 +195,9 @@ pub trait Forge {
     /// Where a person sees the release page of `tag`, once it is out.
     fn page_url(&self, tag: &str) -> String;
 
+    /// Where the file `name` of the release `tag` is taken from, once it is out.
+    fn asset_url(&self, tag: &str, name: &str) -> String;
+
     /// How often a wait may ask this forge.
     fn pace(&self) -> Pace;
 }
@@ -825,6 +828,13 @@ impl Forge for Http {
     fn page_url(&self, tag: &str) -> String {
         format!(
             "{}/{}/{}/releases/tag/{tag}",
+            self.place.web, self.place.owner, self.place.repo
+        )
+    }
+
+    fn asset_url(&self, tag: &str, name: &str) -> String {
+        format!(
+            "{}/{}/{}/releases/download/{tag}/{name}",
             self.place.web, self.place.owner, self.place.repo
         )
     }

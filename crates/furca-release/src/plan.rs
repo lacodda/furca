@@ -1549,6 +1549,9 @@ impl Release {
         {
             lines.push("the list of channels names it".to_owned());
         }
+        if self.config.updates.is_some() {
+            lines.push("an installed product is led to it".to_owned());
+        }
         lines.push("the links the manifests show".to_owned());
         lines
     }

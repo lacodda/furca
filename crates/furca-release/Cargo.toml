@@ -27,6 +27,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The install proof: the installed binary hashes as the release's own.
 sha2 = "0.11"
+# What an installed product will hold an update to is held to it here first: the
+# signature, as Tauri's updater reads it. Both are what that updater uses.
+base64 = "0.23"
+minisign-verify = "0.3"
 # Where the install proof unpacks the release's archive.
 tempfile = "3"
 thiserror = "2"

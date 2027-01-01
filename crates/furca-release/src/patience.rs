@@ -233,6 +233,10 @@ impl<T: Forge + ?Sized> Forge for Patient<'_, T> {
         self.asked.page_url(tag)
     }
 
+    fn asset_url(&self, tag: &str, name: &str) -> String {
+        self.asked.asset_url(tag, name)
+    }
+
     fn pace(&self) -> Pace {
         self.asked.pace()
     }
