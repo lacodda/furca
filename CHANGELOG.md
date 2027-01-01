@@ -8,6 +8,41 @@ last release, which follow [Conventional Commits](https://www.conventionalcommit
 $ git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
 ```
 
+## [0.24.0] - 2027-01-01
+
+### Bug Fixes
+- Go down a list of files as it is drawn
+- Keep the keyboard when a view or a file changes
+- Keep the branch's name in the smallest window
+
+### CI
+- Update an installed window to a newer one, for real
+- Let a crate's tests name a neighbour by its path alone
+- Build the Linux window on Ubuntu 22.04
+- Put lacodda-update out at its own version
+- Keep the 22.04 window's cache apart
+
+### Documentation
+- Divide the window's guide by what one does
+- Take the pictures of the history again
+
+### Features
+- Add lacodda-update, one updater for the line's windows
+- Write what an installed product reads of a release
+- Serve what furca reads to an assistant, over MCP
+- Keep a message typed and not committed when it closes
+- Say when a newer version is out, and put it in
+- Put the window out with every release
+
+### Performance
+- Bring the first frame out in two thirds of the time
+- Show a saved file once, and hold the window to it
+- Promise a saved file in 300 ms
+
+### Testing
+- Know a commit has begun by its hook, not by a lock
+- Let the page of what commands share stand with theirs
+
 ## [0.23.0] - 2027-01-01
 
 ### Bug Fixes

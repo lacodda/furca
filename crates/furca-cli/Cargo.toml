@@ -22,8 +22,8 @@ name = "furca"
 path = "src/main.rs"
 
 [dependencies]
-furca-core = { path = "../furca-core", version = "0.23.0" }
-furca-release = { path = "../furca-release", version = "0.23.0" }
+furca-core = { path = "../furca-core", version = "0.24.0" }
+furca-release = { path = "../furca-release", version = "0.24.0" }
 clap = { version = "4", features = ["derive"] }
 # Speaks MCP for `furca mcp`; the tools are this crate's own.
 lacodda-mcp = "0.1"

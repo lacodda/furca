@@ -84,7 +84,7 @@ curl -fsSL https://raw.githubusercontent.com/lacodda/furca/main/tools/install-wi
 
 ## Status
 
-**v0.23.0**, before 1.0: a command or a key may still change between minor versions. The command and the window - history, staging, commits, remotes, merges, rebases, releases - both install from the release. See the [CHANGELOG](https://github.com/lacodda/furca/blob/main/CHANGELOG.md).
+**v0.24.0**, before 1.0: a command or a key may still change between minor versions. The command and the window - history, staging, commits, remotes, merges, rebases, releases - both install from the release. See the [CHANGELOG](https://github.com/lacodda/furca/blob/main/CHANGELOG.md).
 
 ## Documentation
 
