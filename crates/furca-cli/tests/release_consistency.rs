@@ -489,7 +489,7 @@ fn the_cli_is_installed_by_the_scripts_only() {
     let config = furca_release::Config::load(&repo_root()).expect("release.toml reads");
     let listed: Vec<&str> = config.package.iter().map(|p| p.name.as_str()).collect();
     let publish = read(".github/workflows/publish.yml");
-    let published: Vec<&str> = publish
+    let mut published: Vec<&str> = publish
         .lines()
         .find_map(|l| {
             l.trim()
@@ -499,6 +499,10 @@ fn the_cli_is_installed_by_the_scripts_only() {
         .expect("publish.yml has no `for crate in ...; do` loop - the scanner went blind")
         .split_whitespace()
         .collect();
+    // At a version of its own, which a release of furca does not move and so
+    // does not check: docs/adr/0033.
+    let own = published.pop();
+    assert_eq!(own, Some("lacodda-update"));
     assert_eq!(
         published, listed,
         "publish.yml publishes other crates than release.toml lists"
