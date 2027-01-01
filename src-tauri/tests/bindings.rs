@@ -222,9 +222,10 @@ fn every_type_a_command_names_is_generated() {
     }
     // Tauri's and std's names, and the app's managed state, which are not
     // shapes on the wire.
-    const NOT_ON_THE_WIRE: [&str; 12] = [
+    const NOT_ON_THE_WIRE: [&str; 13] = [
         "State",
         "AppHandle",
+        "Webview",
         "Store",
         "Console",
         "Early",
