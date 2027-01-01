@@ -3,13 +3,13 @@ import ReactDOM from 'react-dom/client'
 import { CSPProvider } from '@base-ui/react/csp-provider'
 import { overlayScrollbars } from 'dowel-ui'
 import App from '@/app/App'
-import { api } from '@/lib/api'
+import { measured } from '@/lib/measured'
 import '@/i18n'
 import '@/styles.css'
 
 // The window is on the screen already, in the theme's ground, before this
 // webview started (ADR 0011); a measurement hears when the script runs.
-if ('__TAURI_INTERNALS__' in window) void api.measured('script')
+measured('script')
 
 /*
  * The webview's own right-click menu does not belong in a desktop app.

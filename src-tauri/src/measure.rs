@@ -5,18 +5,22 @@
 //! says when it has reached a stage - its first frame, every tab read - by
 //! writing the stage's name into the file `FURCA_DESKTOP_MEASURE` names, with
 //! the milliseconds since `run` began beside it, so a slow start says where it
-//! was slow. Outside a measurement the variable is unset and nothing is
-//! written.
+//! was slow. Outside a measurement the variable is unset, the page is told
+//! nothing of one, and nothing is said or written.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The file stages are written to, when this run is being measured.
 const FILE: &str = "FURCA_DESKTOP_MEASURE";
 /// The stage after which the window closes itself, when the measurement
 /// needs nothing after it.
 const EXIT: &str = "FURCA_DESKTOP_MEASURE_EXIT";
+
+/// What a measured run opens of the repository in front: `changes` is its
+/// working copy; unset, its history, as any start does.
+const OPEN: &str = "FURCA_DESKTOP_MEASURE_OPEN";
 
 /// When `run` began: the first moment the app's own code runs.
 static STARTED: OnceLock<Instant> = OnceLock::new();
@@ -28,6 +32,16 @@ static WRITING: Mutex<()> = Mutex::new(());
 /// Marks the start of the app's own code; the stages are counted from here.
 pub fn start() {
     STARTED.get_or_init(Instant::now);
+}
+
+/// What the page is told before its own code runs, in a measured run: that it
+/// is one, and what to open. `None` in any other: the page then keeps its
+/// stages to itself.
+pub fn page_script() -> Option<String> {
+    std::env::var_os(FILE)?;
+    let changes = std::env::var(OPEN).is_ok_and(|open| open == "changes");
+    let open = if changes { "changes" } else { "history" };
+    Some(format!("window.__FURCA_MEASURE__ = '{open}'"))
 }
 
 /// Writes `stage` with its time into the measurement's file, if this run is
@@ -52,9 +66,19 @@ fn write(steps: &[(String, f64)], stage: &str) -> bool {
     }
     text.push_str(&format!("{stage} {millis:.1}\n"));
     let next = file.with_extension("next");
-    std::fs::write(&next, text)
-        .and_then(|()| std::fs::rename(&next, &file))
-        .is_ok()
+    if std::fs::write(&next, text).is_err() {
+        return false;
+    }
+    // Windows refuses to replace a file someone is reading, and a benchmark
+    // reads this one all the time: a stage lost to that is one it waits for
+    // until it gives up.
+    for _ in 0..50 {
+        if std::fs::rename(&next, &file).is_ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    false
 }
 
 /// Records that the window reached `stage` through `steps`, each so many

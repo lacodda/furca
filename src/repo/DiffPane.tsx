@@ -9,13 +9,14 @@ import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { Segment, SegmentedControl } from '@/components/ui/segmented-control'
 import { Spinner } from '@/components/ui/spinner'
 import { drawsTheSame, endingsChange, sizeText, storedAs } from '@/lib/changes'
-import { markShown, markStep, useFileDiff } from '@/lib/details'
+import { useFileDiff } from '@/lib/details'
 import type { DiffLayout } from '@/lib/generated/DiffLayout'
 import type { FileChange } from '@/lib/generated/FileChange'
 import type { FileDiff } from '@/lib/generated/FileDiff'
 import type { Hunk } from '@/lib/generated/Hunk'
 import type { Picked } from '@/lib/generated/Picked'
 import type { Pane } from '@/lib/file-view'
+import { markShown, markStep } from '@/lib/measured'
 import { short } from '@/lib/names'
 import { NO_PICKS, pickCount, pickedOf, stillPicked, wholeHunk, type Picks } from '@/lib/picks'
 import type { HunkAct } from './CodeDiff'
@@ -99,7 +100,8 @@ export function DiffPane({
   // the file is read again - after its lines moved, say - so the change keeps
   // the focus and its keys, and is not drawn again twice.
   const pickable = lines !== undefined && read !== null && read.before !== null && read.after !== null
-  const acting = pickable && shown?.stale !== true
+  const stale = shown?.stale === true
+  const acting = pickable && !stale
   const picked = pickCount(current)
 
   const move = (chosen: Picked[]) => {
@@ -110,15 +112,19 @@ export function DiffPane({
     const count = chosen.reduce((sum, each) => sum + each.removed.length + each.added.length, 0)
     setAsked({ picks: chosen, lines: count })
   }
+  // A hunk's buttons stay while the file is read again, and do nothing until
+  // it is: taken away they had the change drawn once more without them, at
+  // every save, before the new one was there to draw.
+  const onHunk = (act: (picks: Picked[]) => void) => (hunk: Hunk) => {
+    if (!stale) act([wholeHunk(hunk)])
+  }
   const hunkActs: HunkAct[] | undefined =
     lines === undefined
       ? undefined
       : [
-          { label: lines.staged ? t('changes.unstageHunk') : t('changes.stageHunk'), act: (hunk) => move([wholeHunk(hunk)]) },
-          ...(lines.absorb === undefined ? [] : [{ label: t('rebase.absorbHunk'), act: (hunk: Hunk) => lines.absorb?.([wholeHunk(hunk)]) }]),
-          ...(lines.discard === undefined
-            ? []
-            : [{ label: t('changes.discardHunk'), bad: true, act: (hunk: Hunk) => discard([wholeHunk(hunk)]) }]),
+          { label: lines.staged ? t('changes.unstageHunk') : t('changes.stageHunk'), act: onHunk(move) },
+          ...(lines.absorb === undefined ? [] : [{ label: t('rebase.absorbHunk'), act: onHunk(lines.absorb) }]),
+          ...(lines.discard === undefined ? [] : [{ label: t('changes.discardHunk'), bad: true, act: onHunk(discard) }]),
         ]
   // A list of the working copy names a file before anything has read it, and
   // what was read says the rest.
@@ -155,8 +161,8 @@ export function DiffPane({
         <DrawnDiff
           diff={shown.read.value}
           layout={layout}
-          onShown={shown.stale ? undefined : markShown}
-          hunkActs={shown.stale ? undefined : hunkActs}
+          onShown={stale ? undefined : markShown}
+          hunkActs={hunkActs}
           picks={current}
           onPicks={pickable ? setPicks : undefined}
           onMove={acting && read !== null ? (chosen) => move(pickedOf(chosen, read.hunks)) : undefined}

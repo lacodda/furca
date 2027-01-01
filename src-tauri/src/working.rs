@@ -22,6 +22,8 @@ use furca_core::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::measure;
+
 /// The event the list goes out on.
 pub const EVENT: &str = "working-copy";
 /// The event that says refs moved.
@@ -187,7 +189,17 @@ impl Keeper {
                     sent = Instant::now();
                 }
                 None => {
-                    self.read_slice(READING_EVERY.saturating_sub(sent.elapsed()));
+                    match Repository::at(&self.path) {
+                        Ok(repo) => {
+                            self.read_slice(&repo, READING_EVERY.saturating_sub(sent.elapsed()));
+                        }
+                        // Gone while its files were read: said once, where
+                        // going on would spin here with nothing to read.
+                        Err(error) => {
+                            self.fail(error.to_string());
+                            continue;
+                        }
+                    }
                     if sent.elapsed() >= READING_EVERY || !self.has_more() {
                         self.send(Refreshed::Nothing);
                         sent = Instant::now();
@@ -210,6 +222,13 @@ impl Keeper {
     /// Brings the list up to date for `word`, reads what is quick to read and
     /// sends the list.
     fn take(&mut self, word: Word) {
+        let saved = matches!(&word, Word::Heard(batch) if !batch.everything);
+        let step = |step: &str| {
+            if saved {
+                measure::mark(step);
+            }
+        };
+        step("save-noticed");
         // Opened for each change, so the configuration it reads is current and
         // the handle holds nothing of a repository that moved on.
         let repo = match Repository::at(&self.path) {
@@ -257,18 +276,21 @@ impl Keeper {
             );
         }
         if refreshed != Refreshed::Nothing {
-            self.read_slice(FIRST_READING);
+            step("save-status");
+            self.read_slice(&repo, FIRST_READING);
+            step("save-read");
             self.send(refreshed);
+            step("save-sent");
         }
     }
 
     /// Reads files for about `long`.
-    fn read_slice(&mut self, long: Duration) {
-        let (Some(cache), Ok(repo)) = (self.cache.as_mut(), Repository::at(&self.path)) else {
+    fn read_slice(&mut self, repo: &Repository, long: Duration) {
+        let Some(cache) = self.cache.as_mut() else {
             return;
         };
         let start = Instant::now();
-        while cache.read_rows(&repo, SLICE, ROWS) > 0 && start.elapsed() < long {}
+        while cache.read_rows(repo, SLICE, ROWS) > 0 && start.elapsed() < long {}
     }
 
     fn send(&self, refreshed: Refreshed) {

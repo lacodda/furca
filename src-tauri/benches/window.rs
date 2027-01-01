@@ -98,14 +98,19 @@ struct Measured {
     within: bool,
 }
 
-/// What a window budget measures, by the name `budgets.json` gives it, and
-/// the unit its number comes in.
-fn kind(name: &str) -> (&'static str, Kind) {
+/// The working copy saves are timed in, as `budgets.json` names it.
+const CHANGED: &str = "10k-files, 3k changed";
+
+/// What a window budget measures, by the name `budgets.json` gives it, the
+/// unit its number comes in and the repository it is measured on.
+fn kind(name: &str) -> (&'static str, &'static str, Kind) {
+    let history = Layout::PackedWithGraph.name();
     match name {
-        "window-on-screen" => ("ms", Kind::Start("shown")),
-        "window-first-repository" => ("ms", Kind::Start("first-frame")),
-        "window-memory" => ("MB", Kind::Memory),
-        "window-diff-5000-lines" => ("ms", Kind::Between("diff-asked", "diff-shown")),
+        "window-on-screen" => ("ms", history, Kind::Start("shown")),
+        "window-first-repository" => ("ms", history, Kind::Start("first-frame")),
+        "window-memory" => ("MB", history, Kind::Memory),
+        "window-diff-5000-lines" => ("ms", history, Kind::Between("diff-asked", "diff-shown")),
+        "window-save-3000-changed" => ("ms", CHANGED, Kind::Saves),
         other => panic!(
             "budgets.json measures `{other}` in the window, which window.rs has no runner for"
         ),
@@ -118,6 +123,8 @@ enum Kind {
     Start(&'static str),
     /// The time between two stages of one run, by the app's own clock.
     Between(&'static str, &'static str),
+    /// The time from a file written to the frame that shows its change.
+    Saves,
     Memory,
 }
 
@@ -130,14 +137,9 @@ fn main() {
         .collect();
     // Checked on every run, `cargo test` and clippy's build included.
     for promise in &ours {
-        let (unit, _) = kind(&promise.name);
+        let (unit, layout, _) = kind(&promise.name);
         assert_eq!(promise.unit, unit, "{} is measured in {unit}", promise.name);
-        assert_eq!(
-            promise.layout,
-            Layout::PackedWithGraph.name(),
-            "{} runs on the graph layout",
-            promise.name
-        );
+        assert_eq!(promise.layout, layout, "{} runs on {layout}", promise.name);
     }
     if !std::env::args().any(|arg| arg == "--bench") {
         return;
@@ -163,7 +165,7 @@ fn main() {
     let mut starts: Option<Vec<Vec<(String, f64)>>> = None;
     let mut results = Vec::new();
     for promise in ours {
-        let (unit, kind) = kind(&promise.name);
+        let (unit, _, kind) = kind(&promise.name);
         let (median, p90) = match kind {
             Kind::Start(stage) => {
                 let taken =
@@ -194,6 +196,17 @@ fn main() {
                 continue;
             }
             Kind::Memory => memory(&work.join("memory"), &copies(&root, &repository)),
+            Kind::Saves => {
+                let dir = work.join("saves");
+                let changed = fixture::ensure_changed(&root);
+                let mut times = time_saves(&dir, &changed);
+                let (median, _) = spread(&mut times);
+                if promise.limit_here().is_some_and(|limit| median > limit) {
+                    std::thread::sleep(Duration::from_secs(5));
+                    times = time_saves(&dir, &changed);
+                }
+                spread(&mut times)
+            }
             Kind::Between(from, to) => {
                 let dir = work.join(&promise.name);
                 let mut times = time_between(&dir, &repository, from, to);
@@ -320,6 +333,93 @@ fn time_between(data: &Path, repository: &Path, from: &str, to: &str) -> Vec<f64
     stage_times(&runs, to)
 }
 
+/// Opens the working copy of `repository` in the window, its first changed
+/// file on show, and times each save of that file from the moment it is
+/// written to the frame that shows what it changed: one window for them all,
+/// as a person's is.
+///
+/// Timed from the outside, because the save happens outside. The window's own
+/// steps are told back from its last one, so they say where the time went.
+fn time_saves(data: &Path, repository: &Path) -> Vec<f64> {
+    println!("saving a file {} times", WARMUP + RUNS);
+    remember(data, &[repository]);
+    let marks = data.join("marks");
+    let (_, child) = start_to_open(data, &marks, "diff-shown", false, Some("changes"));
+    let mut child = child.expect("a running app");
+    let saved = repository.join(fixture::CHANGED_FIRST);
+
+    let mut runs: Vec<Vec<(String, f64)>> = Vec::new();
+    for save in 0..WARMUP + RUNS {
+        let before = at_rest(&marks);
+        let text = format!("// saved {save}\n{}\n", "y".repeat(1024));
+        let started = Instant::now();
+        std::fs::write(&saved, text).expect("save the file");
+        let (told, took) = loop {
+            let told = told(&marks);
+            let took = started.elapsed();
+            if told[before..]
+                .iter()
+                .any(|(stage, _)| stage == "save-shown")
+            {
+                break (told, took.as_secs_f64() * 1000.0);
+            }
+            if took > PATIENCE {
+                stop_tree(&mut child);
+                panic!("a save never reached the screen; the window told {told:?}");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let new = &told[before..];
+        let end = new
+            .iter()
+            .position(|(stage, _)| stage == "save-shown")
+            .expect("just found");
+        let shown = new[end].1;
+        runs.push(
+            new[..=end]
+                .iter()
+                .map(|(stage, at)| (stage.clone(), took - (shown - at)))
+                .collect(),
+        );
+    }
+    stop_tree(&mut child);
+    let runs = &runs[WARMUP..];
+    println!("  steps from the save, median ms: {}", medians(runs));
+    stage_times(runs, "save-shown")
+}
+
+/// What the window has told so far, in the order it told it.
+fn told(marks: &Path) -> Vec<(String, f64)> {
+    std::fs::read_to_string(marks)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter_map(|(stage, ms)| Some((stage.to_owned(), ms.parse().ok()?)))
+        .collect()
+}
+
+/// Waits until the window has told nothing new for a second, and returns how
+/// much it has told: a list still being read, a window just given the focus,
+/// draw the change again by themselves, and would be taken for the save.
+fn at_rest(marks: &Path) -> usize {
+    let started = Instant::now();
+    let mut known = told(marks).len();
+    let mut since = Instant::now();
+    while since.elapsed() < Duration::from_secs(1) {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "the window never came to rest"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        let now = told(marks).len();
+        if now != known {
+            known = now;
+            since = Instant::now();
+        }
+    }
+    known
+}
+
 /// The median of every stage the runs reported, in the order they came:
 /// which step grew is the first question a slower number raises.
 fn medians(runs: &[Vec<(String, f64)>]) -> String {
@@ -437,6 +537,18 @@ fn start_to(
     stage: &str,
     exit: bool,
 ) -> (Vec<(String, f64)>, Option<Child>) {
+    start_to_open(data, marks, stage, exit, None)
+}
+
+/// The same, with the window told what to `open` of the repository in front
+/// when it is not its history.
+fn start_to_open(
+    data: &Path,
+    marks: &Path,
+    stage: &str,
+    exit: bool,
+    open: Option<&str>,
+) -> (Vec<(String, f64)>, Option<Child>) {
     for attempt in 0..2 {
         let _ = std::fs::remove_file(marks);
         let said = data.join("app.log");
@@ -450,6 +562,9 @@ fn start_to(
             .stderr(log);
         if exit {
             command.env("FURCA_DESKTOP_MEASURE_EXIT", stage);
+        }
+        if let Some(open) = open {
+            command.env("FURCA_DESKTOP_MEASURE_OPEN", open);
         }
         let started = Instant::now();
         let mut child = command.spawn().expect("the app starts");

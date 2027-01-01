@@ -171,6 +171,9 @@ pub fn run() {
             if chosen.is_some() {
                 webview = webview.data_directory(dir.join("webview"));
             }
+            if let Some(script) = measure::page_script() {
+                webview = webview.initialization_script(script);
+            }
             let webview =
                 window.add_child(webview, PhysicalPosition::new(0, 0), window.inner_size()?)?;
             // Before the page is read, so it is laid out once, at its size.

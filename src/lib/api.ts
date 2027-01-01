@@ -1,4 +1,5 @@
 import { invoke, type Channel } from '@tauri-apps/api/core'
+import type { Stage } from './measured'
 import type { AbsorbTarget } from './generated/AbsorbTarget'
 import type { Adrift } from './generated/Adrift'
 import type { Beginning } from './generated/Beginning'
@@ -276,14 +277,10 @@ export const api = {
   draftMessage: (path: string) => invoke<Parts>('draft_message', { path }),
   /** What git the window has had run in `path`, oldest first. */
   consoleLog: (path: string) => invoke<GitRun[]>('console_log', { path }),
-  /** Tells a measurement the window reached `stage`; nothing otherwise. The
-   * stages between the start and the first frame say where a slow start
-   * spent its time; the two diff stages time the first diff opened, with
-   * `steps` between them, each so many milliseconds ago. */
-  measured: (
-    stage: 'script' | 'state' | 'read' | 'first-frame' | 'settled' | 'diff-asked' | 'diff-shown',
-    steps: readonly (readonly [string, number])[] = [],
-  ) => invoke<null>('measured', { stage, steps }),
+  /** Tells furca-desktop the window reached `stage`, with the `steps` on the
+   * way, each so many milliseconds ago. Said through `lib/measured.ts`, which
+   * knows whether this run is measured at all. */
+  measured: (stage: Stage, steps: readonly (readonly [string, number])[]) => invoke<null>('measured', { stage, steps }),
 }
 
 /** A command's failure as the window shows it: Tauri hands over the Rust

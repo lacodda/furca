@@ -156,6 +156,33 @@ pub fn ensure_wide(root: &Path) -> PathBuf {
     dir
 }
 
+/// Tracked files changed and not staged in `ensure_changed`: a rename across a
+/// project, a formatter let loose. Three times the rows a window is given.
+pub const CHANGED_FILES: u32 = 3_000;
+/// The first of them in the list, which is the one a window opens on.
+pub const CHANGED_FIRST: &str = "src/d0/f0.rs";
+
+/// A wide working copy of its own with `CHANGED_FILES` of its files changed.
+/// They are written each time it is asked for: what a measurement saved is
+/// gone, and it begins from the same lists.
+pub fn ensure_changed(root: &Path) -> PathBuf {
+    let dir = ensure_wide(&root.join("changed"));
+    let in_each = WIDE_FILES / 100;
+    for folder in 0..CHANGED_FILES / in_each {
+        for file in 0..in_each {
+            std::fs::write(
+                dir.join(format!("src/d{folder}/f{file}.rs")),
+                format!(
+                    "// file {file} of folder {folder}, changed\n{}\n",
+                    "x".repeat(1024)
+                ),
+            )
+            .expect("change a file");
+        }
+    }
+    dir
+}
+
 /// Returns the fixture with `commits` commits in `layout`, building it under
 /// `root` if it is not there yet.
 pub fn ensure(root: &Path, commits: u32, layout: Layout) -> PathBuf {

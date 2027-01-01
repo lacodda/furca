@@ -60,6 +60,16 @@
       "status": "measured"
     },
     {
+      "name": "window-save-3000-changed",
+      "door": "window",
+      "what": "A file is saved while 3 000 others are changed and its change is open in the window: from the save on the disk to the frame that shows the new change",
+      "layout": "10k-files, 3k changed",
+      "limit": null,
+      "unit": "ms",
+      "status": "measured",
+      "note": "Not promised yet: measured since v0.24. Sixty milliseconds of it are waited on purpose, for the rest of a save that touches several files."
+    },
+    {
       "name": "status-after-save",
       "door": "core",
       "what": "A file of a 10 000-file working copy is saved: open the repository, bring the status up to date by that path, and read the file for its row",

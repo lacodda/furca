@@ -21,6 +21,7 @@ import type { WindowState } from '@/lib/generated/WindowState'
 import type { ZoomStep } from '@/lib/generated/ZoomStep'
 import { openGraph } from '@/lib/graph'
 import { bound, KEYS, TAB_COMMANDS } from '@/lib/keys'
+import { measured } from '@/lib/measured'
 import { openPalette } from '@/lib/palette'
 import { answerForTabs } from '@/lib/tabs'
 import { forget, listenForMaintenance, listenForRefs, readAll, refresh, sidebars } from '@/lib/repos'
@@ -59,12 +60,12 @@ export default function App() {
     let cancelled = false
     api.windowState().then(
       async (state) => {
-        void api.measured('state')
+        measured('state')
         const front = state.active === null ? undefined : state.tabs[state.active]
         if (front) {
           setStatus(t('splash.reading', { name: front.name }))
           await Promise.all([sidebars.load(front.path), openGraph(front.path)])
-          void api.measured('read')
+          measured('read')
         }
         if (!cancelled) setBoot({ state })
       },
@@ -224,12 +225,12 @@ function Shell({ initial }: { initial: WindowState }) {
     let task: ReturnType<typeof setTimeout> | undefined
     const frame = requestAnimationFrame(() => {
       task = setTimeout(() => {
-        void api.measured('first-frame')
+        measured('first-frame')
         firstFrameOut()
         preloadDiff()
         api.line().then(setLine, () => setLine(null))
         for (const tab of initial.tabs) void api.maintain(tab.path)
-        void readAll(initial.tabs.map((tab) => tab.path)).then(() => api.measured('settled'))
+        void readAll(initial.tabs.map((tab) => tab.path)).then(() => measured('settled'))
       }, 0)
     })
     return () => {

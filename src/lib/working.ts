@@ -7,6 +7,7 @@ import type { List } from './generated/List'
 import type { Status } from './generated/Status'
 import type { Warning } from './generated/Warning'
 import type { WorkingCopy } from './generated/WorkingCopy'
+import { markStep } from './measured'
 
 /*
  * The working copy of each repository as the window last heard it. It is
@@ -189,6 +190,7 @@ let listening: Promise<unknown> | null = null
  * going unheard. */
 export function listenForWorkingCopy(): Promise<unknown> {
   listening ??= listen<WorkingCopy>('working-copy', ({ payload }) => {
+    if (payload.read.state === 'read' && payload.read.refreshed.kind === 'files') markStep('save-heard')
     held.set(payload.path, heard(held.get(payload.path) ?? READING, payload.read))
     for (const listener of listeners) listener()
   })

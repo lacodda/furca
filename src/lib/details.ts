@@ -5,6 +5,7 @@ import type { Details } from './generated/Details'
 import type { FileChange } from './generated/FileChange'
 import type { FileDiff } from './generated/FileDiff'
 import type { FileLog } from './generated/FileLog'
+import { markAsked, markStep } from './measured'
 import type { Read } from './repos'
 import { together } from './together'
 
@@ -152,32 +153,4 @@ export function useBlame(path: string, revision: string | null, file: string): S
   return useLatest(revision === null ? null : `${path}
 ${revision}
 ${file}`, blames, () => api.blame(path, revision ?? 'HEAD', file))
-}
-
-/* The first diff the window opens is the one a measurement times, from the
- * moment it is asked for to the frame that shows it. */
-let first: 'none' | 'asked' | 'shown' = 'none'
-const steps: [string, number][] = []
-
-function markAsked() {
-  if (first !== 'none') return
-  first = 'asked'
-  void api.measured('diff-asked')
-}
-
-/** Notes a step on the way to the first diff. The steps are told with the
- * last one: telling each as it comes would be work inside what is timed. */
-export function markStep(step: string) {
-  if (first === 'asked') steps.push([step, performance.now()])
-}
-
-/** Tells a measurement a diff is on the screen: the first one only. */
-export function markShown() {
-  if (first !== 'asked') return
-  first = 'shown'
-  const now = performance.now()
-  void api.measured(
-    'diff-shown',
-    steps.map(([step, at]) => [step, now - at] as const),
-  )
 }

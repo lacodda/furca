@@ -16,6 +16,7 @@ import { labelsByCommit, nextMatch, type Label } from '@/lib/graph-labels'
 import { useFileView, current as filePosition } from '@/lib/file-view'
 import { afterFirstFrame } from '@/lib/first-frame'
 import { bound, KEYS } from '@/lib/keys'
+import { timesSaves } from '@/lib/measured'
 import { ACTUAL_SIZE } from '@/lib/zoom'
 import { readState, useRelease } from '@/lib/release'
 import { failed, useConsole } from '@/lib/console'
@@ -75,7 +76,7 @@ export function RepoView({ tab, layout, onLayout, zoom, onActualSize }: RepoView
     selectedNow.current = selected
   }, [selected])
   const [query, setQuery] = useState(() => kept.get(path)?.query ?? '')
-  const [view, setView] = useState<View>(() => kept.get(path)?.view ?? 'history')
+  const [view, setView] = useState<View>(() => kept.get(path)?.view ?? (timesSaves ? 'changes' : 'history'))
   // A file opened from anywhere - a diff's header, a file's menu, the palette -
   // turns the view to it; a file closed turns it back to the history.
   const file = useFileView(path)
