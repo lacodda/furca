@@ -48,6 +48,10 @@ confidence-threshold = 0.93
 # defect; `deny` below is where a crate refused outright would go.
 multiple-versions = "allow"
 wildcards = "deny"
+# A neighbour in this workspace that only the tests of a crate use is named by its
+# path alone: what is published does not carry it. In `[dependencies]` of a
+# published crate it stays an error.
+allow-wildcard-paths = true
 deny = []
 
 [sources]
