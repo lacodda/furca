@@ -442,8 +442,16 @@ export default function CodeDiff({
   // The same editors where nothing is picked: a change that is only read has a
   // caret, and the keys that go from hunk to hunk take it there.
   const reading = useRef<readonly Pick<Drawn, 'view' | 'side'>[]>([])
+  // Where those keys answer: beside the change is the list it was chosen from,
+  // and a reader goes down the commits and through the hunks of each without
+  // leaving the list. The view that holds both says so.
+  const beside = useRef<Element | null>(null)
+  useEffect(() => {
+    beside.current = host.current?.closest('[data-reads-changes]') ?? host.current
+  }, [])
   const toNext = (step: 1 | -1) => {
-    const from = reading.current.find(({ view }) => view.hasFocus)
+    // Nobody in the change yet: its new side, which one column shows too.
+    const from = reading.current.find(({ view }) => view.hasFocus) ?? reading.current.at(-1)
     if (from === undefined) return
     const { doc, selection } = from.view.state
     const start = hunkFrom(diff.hunks, from.side, doc.lineAt(selection.main.head).number - 1, step)
@@ -482,6 +490,12 @@ export default function CodeDiff({
     revealing.current = true
     setHeld({ path: diff.file.path, hunks: diff.hunks, cursor: next })
   }
+  // From the list of files too, and then the focus comes along: the keys that
+  // act on the hunk answer here.
+  const intoHunk = (step: 1 | -1) => {
+    host.current?.focus({ preventScroll: true })
+    moveCursor(toHunk(cursor, hunkOf, step))
+  }
   const range = useMemo(() => covered(cursor, places), [cursor, places])
   const rangeRef = useRef(range)
   // What Enter and Delete act on: the lines picked, or else those under the
@@ -495,8 +509,8 @@ export default function CodeDiff({
           { ...bound(t, 'line-up'), run: () => moveCursor(moved(cursor, places.length, -1, false)), within: host },
           { ...bound(t, 'extend-down'), run: () => moveCursor(moved(cursor, places.length, 1, true)), within: host },
           { ...bound(t, 'extend-up'), run: () => moveCursor(moved(cursor, places.length, -1, true)), within: host },
-          { ...bound(t, 'hunk-down'), run: () => moveCursor(toHunk(cursor, hunkOf, 1)), within: host },
-          { ...bound(t, 'hunk-up'), run: () => moveCursor(toHunk(cursor, hunkOf, -1)), within: host },
+          { ...bound(t, 'hunk-down'), run: () => intoHunk(1), within: beside, capture: true },
+          { ...bound(t, 'hunk-up'), run: () => intoHunk(-1), within: beside, capture: true },
           { ...bound(t, 'pick'), run: () => onPicks?.(toggled(picks, range)), enabled: cursor !== null, within: host },
           {
             ...bound(t, 'move-lines', moveLabel),
@@ -520,9 +534,10 @@ export default function CodeDiff({
         ]
       : diff.before !== null && diff.after !== null
         ? [
-            // Its text takes a caret, which makes it a field to the keyboard.
-            { ...bound(t, 'hunk-down'), run: () => toNext(1), within: host, whileTyping: true },
-            { ...bound(t, 'hunk-up'), run: () => toNext(-1), within: host, whileTyping: true },
+            // Its text takes a caret, which makes it a field to the keyboard;
+            // and a list would take the arrow for itself, Ctrl and all.
+            { ...bound(t, 'hunk-down'), run: () => toNext(1), within: beside, whileTyping: true, capture: true },
+            { ...bound(t, 'hunk-up'), run: () => toNext(-1), within: beside, whileTyping: true, capture: true },
           ]
         : [],
   )

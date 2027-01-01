@@ -208,9 +208,9 @@ The window keeps where you put the borders between the graph, the files and
 the change, and which way changes are drawn, with the tabs.
 
 **Details** at the foot of the window (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>)
-hides all of this, for a graph as tall as the window, and brings it back. In a
-change, <kbd>Ctrl</kbd>+<kbd>↓</kbd> and <kbd>Ctrl</kbd>+<kbd>↑</kbd> go from hunk
-to hunk.
+hides all of this, for a graph as tall as the window, and brings it back.
+<kbd>Ctrl</kbd>+<kbd>↓</kbd> and <kbd>Ctrl</kbd>+<kbd>↑</kbd> go through the change
+from hunk to hunk, from the graph and the list of files as well.
 
 ## A file's history and blame
 

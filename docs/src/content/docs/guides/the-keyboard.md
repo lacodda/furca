@@ -46,7 +46,7 @@ thing in both.
 | | |
 | --- | --- |
 | Arrows | Move the cursor a changed line; with <kbd>Shift</kbd>, stretch it over the lines it passes. |
-| <kbd>Ctrl</kbd> and an arrow | Take the whole of the next hunk, or the one before. |
+| <kbd>Ctrl</kbd> and an arrow | Take the whole of the next hunk, or the one before - from the list of files as well, which is the short way in. |
 | <kbd>Space</kbd> | Pick the lines under the cursor - or let them go, when all of them are picked. |
 | <kbd>Enter</kbd> | Stage the picked lines - unstage them, in **Staged** - or, with none picked, the lines under the cursor. |
 | <kbd>A</kbd> | [Absorb](/furca/guides/the-window/#rebasing-squashing-and-absorbing) the same lines into a commit already made, once the window has asked which. |
@@ -56,13 +56,17 @@ thing in both.
 Once lines are staged, the file is read again and the cursor stays where it was
 in the walk, so the next line is the one under it: <kbd>Enter</kbd>,
 <kbd>Enter</kbd>, <kbd>Enter</kbd> stages a change line by line, and
-<kbd>Ctrl</kbd>+<kbd>↓</kbd> then <kbd>Enter</kbd> stages it hunk by hunk. The
+<kbd>Ctrl</kbd>+<kbd>↓</kbd> then <kbd>Enter</kbd> stages it hunk by hunk.
+<kbd>Ctrl</kbd>+<kbd>L</kbd> goes back to the list of files, and
+<kbd>Ctrl</kbd>+<kbd>G</kbd> on to the commit's subject. The
 lines go to git as the [mouse's picks do](/furca/guides/the-window/#lines).
 
 The change of a file in a commit is only read, so there is nothing to pick in it
 and its text takes a caret instead. <kbd>Ctrl</kbd>+<kbd>↓</kbd> and
 <kbd>Ctrl</kbd>+<kbd>↑</kbd> take the caret to the next hunk and the one before,
-from wherever it stands.
+from wherever it stands. They answer in the graph and in the lists beside the
+change too, so a commit is read without leaving them: an arrow to the commit,
+<kbd>Ctrl</kbd>+<kbd>↓</kbd> through what it changed.
 
 ## Every key
 

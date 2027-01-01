@@ -232,9 +232,18 @@ export function RepoView({ tab, layout, onLayout, zoom, onActualSize }: RepoView
             whileTyping: true,
           },
         ]
+  // A view gone to by a key has the focus in its list, or the arrows would
+  // answer to nobody: the files that differ, or the commits.
+  const goTo = (next: 'changes' | 'history') => {
+    setView(next)
+    requestAnimationFrame(() => {
+      const list = middle.current?.querySelector<HTMLElement>(next === 'changes' ? '[role=tree]' : '[role=grid]')
+      list?.focus({ preventScroll: true })
+    })
+  }
   useCommands([
-    { ...bound(t, 'changes'), run: () => setView('changes'), whileTyping: true },
-    { ...bound(t, 'history'), run: () => setView('history'), whileTyping: true },
+    { ...bound(t, 'changes'), run: () => goTo('changes'), whileTyping: true },
+    { ...bound(t, 'history'), run: () => goTo('history'), whileTyping: true },
     {
       ...bound(t, 'release'),
       // Taken with no panel too: left alone, it reloads the page.
@@ -390,6 +399,7 @@ export function RepoView({ tab, layout, onLayout, zoom, onActualSize }: RepoView
             defaultSizes={layout.details}
             onSizesChange={(sizes) => onLayout({ ...layout, details: sizes })}
             className={view === 'history' ? 'min-h-0 flex-1' : 'hidden'}
+            data-reads-changes
           >
             <SplitterPane min={20}>
               <CommitMenu path={path} sidebar={data}>

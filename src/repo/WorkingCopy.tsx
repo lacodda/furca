@@ -201,7 +201,7 @@ function Lists({
   }
 
   return (
-    <div ref={area} className="h-full min-h-0">
+    <div ref={area} className="h-full min-h-0" data-reads-changes>
       <Splitter
         orientation="horizontal"
         defaultSizes={layout.files}

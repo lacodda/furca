@@ -170,6 +170,8 @@ export function GraphView({ path, graph, labels, head, selected, onSelect, query
   }
 
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Answered already: Ctrl and an arrow go through the change under it.
+    if (event.defaultPrevented) return
     const page = Math.max(1, Math.floor(body / GEOMETRY.row) - 1)
     const from = selected ?? -1
     const to =

@@ -77,6 +77,8 @@ export function FileTree({ label, nodes, open, onOpenChange, selected, onSelect,
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // Answered already: Ctrl and an arrow go through the change beside it.
+    if (event.defaultPrevented) return
     if (event.key === ' ' && onAct !== undefined) {
       const row = rows[active]
       if (row !== undefined) {
