@@ -410,8 +410,14 @@ fn every_command_has_a_reference_page_and_every_page_a_command() {
             "`furca {command}` has no page at docs/src/content/docs/reference/{command}.md"
         );
     }
+    // And one page for what all of them share.
+    let shared = reference.join("every-command.md");
+    assert!(shared.exists());
     for entry in std::fs::read_dir(&reference).expect("reference dir") {
         let path = entry.expect("entry").path();
+        if path == shared {
+            continue;
+        }
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
